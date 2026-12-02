@@ -42,7 +42,7 @@ pub struct VzConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     /// A writable disk keeps whatever a run leaves on it for every VM that boots it later, so it is per-project state.
-    /// Once a VM on a writable disk is stopped, the disk needs one more writable boot before it attaches read-only.
+    /// A disk that has been booted writable does not attach read-only again, because no VM unmounts it cleanly.
     pub root_read_only: bool,
 }
 
@@ -120,7 +120,7 @@ impl Sandbox for VzSandbox {
     }
 
     async fn stop(mut self) {
-        // The framework's VM process ends with the launcher.
+        // The framework's VM process ends with the launcher, a few seconds later when the network is on.
         if let Some(pid) = self.child.id() {
             spawn::kill_tree(pid, false).await;
         }
