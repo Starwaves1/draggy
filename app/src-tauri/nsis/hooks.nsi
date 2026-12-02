@@ -55,6 +55,8 @@
     ${DisableX64FSRedirection}
     ExecShellWait "runas" "${SYSTEM_DIR}\wsl.exe" "$0"
     ${EnableX64FSRedirection}
+    ; After the UAC prompt Windows leaves Explorer in front, which would hide the message box below.
+    BringToFront
     ${If} ${FileExists} "${WSL_DIR}\wslc.exe"
       ; WSL needs a restart before the import, and after it the app imports as the user.
       !insertmacro DRAGGY_REQUEST_SANDBOX "${DATA_DIR}"
