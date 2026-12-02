@@ -385,19 +385,23 @@ function byMonth(days) {
   return out;
 }
 
-// ---- Plans. Each limit window is one meter; numbers in the readout are this app's replies inside that window.
-const W = (label, used, reset, since, replies, inp, out, cost, rt) => ({ label, used, reset, since, v: { replies, inp, out, cost, rt } });
+// ---- Plans. A plan draws the windows it reports, in its order; numbers in the readout are this app's replies inside that window.
+const W = (label, kind, used, reset, since, replies, inp, out, cost, rt) => ({ label, kind, used, reset, since, v: { replies, inp, out, cost, rt } });
+// Extra usage: pay-as-you-go credit past the plan, drawn as spent of the monthly cap.
+const X = (spent, cap, reset) => ({ label: "Extra usage", kind: "extra usage this month", used: Math.round((spent / cap) * 100), reset: `${money(spent)} of ${money(cap)}`, spent, cap, resets: reset });
 const CLAUDE = { prov: "anthropic", name: "Claude", tier: "Max", windows: [
-  W("5 h", 34, "Resets 6:40 PM", "1:40 PM", 9, 412_000, 14_100, 0.66, 7800),
-  W("Week", 61, "Resets Fri 7:00 PM", "Nov 28, 7:00 PM", 188, 9_120_000, 268_000, 14.05, 8100),
+  W("Week", "weekly window", 66, "Resets Fri 7:00 PM", "Nov 28, 7:00 PM", 188, 9_120_000, 268_000, 14.05, 8100),
+  W("Week · Fable", "weekly window, Fable only", 47, "Resets Fri 7:00 PM", "Nov 28, 7:00 PM", 41, 2_310_000, 72_400, 5.12, 9600),
+  X(3.4, 20, "Jan 1"),
 ] };
 const CHATGPT = { prov: "openai", name: "ChatGPT", tier: "Plus", windows: [
-  W("5 h", 12, "Resets 5:55 PM", "12:55 PM", 4, 131_000, 5_300, 0.04, 4400),
-  W("Week", 47, "Resets Dec 6", "Nov 29, 9:10 AM", 61, 2_050_000, 81_000, 0.67, 4900),
+  W("5 h", "5-hour window", 12, "Resets 5:55 PM", "12:55 PM", 4, 131_000, 5_300, 0.04, 4400),
+  W("Week", "weekly window", 47, "Resets Dec 6", "Nov 29, 9:10 AM", 61, 2_050_000, 81_000, 0.67, 4900),
 ] };
 const NEAR = { ...CLAUDE, windows: [
-  W("5 h", 93, "Resets in 38 min", "11:00 AM", 31, 1_480_000, 47_200, 2.34, 8300),
-  W("Week", 81, "Resets Fri 7:00 PM", "Nov 28, 7:00 PM", 251, 12_300_000, 351_000, 18.80, 8200),
+  W("5 h", "5-hour window", 93, "Resets in 38 min", "11:00 AM", 31, 1_480_000, 47_200, 2.34, 8300),
+  W("Week", "weekly window", 81, "Resets Fri 7:00 PM", "Nov 28, 7:00 PM", 251, 12_300_000, 351_000, 18.80, 8200),
+  W("Week · Fable", "weekly window, Fable only", 88, "Resets Fri 7:00 PM", "Nov 28, 7:00 PM", 74, 4_020_000, 121_000, 9.35, 9900),
 ] };
 const UNREAD = { ...CLAUDE, unread: "Couldn't read usage" };
 const OFFLINE = (p) => ({ ...p, unread: "Offline" });
@@ -509,7 +513,7 @@ function plans(list) {
     const head = `<div class="ph">${PROVIDERS[p.prov].ico}<span>${p.name}</span><span class="tag">${p.tier}</span></div>`;
     if (p.unread) return `<div class="plan">${head}<div class="unread">${p.unread}<button class="btn secondary" type="button">${icon("arrow-clockwise", 14)}Retry</button></div></div>`;
     return `<div class="plan">${head}${p.windows.map((w, wi) => {
-      TIPS[`p:${pi}:${wi}`] = () => `<div class="d">${p.name} ${p.tier}, ${w.label === "5 h" ? "5-hour window" : "weekly window"}</div>${kv([["Used", `${w.used}%`], ["Since", w.since], ["Resets", w.reset.replace(/^Resets /, "")], ["Replies", int(w.v.replies)], ["Input", tok(w.v.inp)], ["Output", tok(w.v.out)], ["At API prices", money(w.v.cost)], ["Response time", dur(w.v.rt)]])}`;
+      TIPS[`p:${pi}:${wi}`] = () => `<div class="d">${p.name} ${p.tier}, ${w.kind}</div>${kv(w.cap ? [["Used", `${w.used}%`], ["Spent", money(w.spent)], ["Limit", money(w.cap)], ["Resets", w.resets]] : [["Used", `${w.used}%`], ["Since", w.since], ["Resets", w.reset.replace(/^Resets /, "")], ["Replies", int(w.v.replies)], ["Input", tok(w.v.inp)], ["Output", tok(w.v.out)], ["At API prices", money(w.v.cost)], ["Response time", dur(w.v.rt)]])}`;
       const level = w.used >= 90 ? " full" : w.used >= 75 ? " warn" : "";
       return `<div class="win-row${level}" data-tip="p:${pi}:${wi}"><span class="wl">${w.label}</span><div class="meter"><i style="width:${w.used}%"></i></div><span class="p">${w.used}%</span><span class="rs">${w.reset}</span></div>`;
     }).join("")}</div>`;
