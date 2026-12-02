@@ -87,7 +87,7 @@ pub struct Download {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Unavailable {
-    /// Neither x86_64 nor arm64.
+    /// Neither x86_64 nor arm64, or on macOS not arm64, the only kind a guest kernel is pinned for.
     Arch,
     /// No /dev/kvm: virtualization is off or the machine is itself a VM without nesting.
     NoKvm,
