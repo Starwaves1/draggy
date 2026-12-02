@@ -88,7 +88,7 @@ main { flex: 1; min-width: 0; overflow-y: auto; }
 .row .desc { margin-top: 2px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
 .row .side { flex-shrink: 0; max-width: 60%; display: flex; align-items: center; gap: 8px; }
 .row.status { gap: 12px; }
-.row.status .lead { align-self: flex-start; }
+.row.status:has(.desc) .lead { align-self: flex-start; }
 .row.status .side { margin-inline-start: 12px; }
 .value { font-size: 13px; font-weight: 500; line-height: 20px; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .value .from { color: var(--text-tertiary); font-weight: 400; }
@@ -162,19 +162,18 @@ const button = (label, tone = "secondary", extra = "") => `<button class="btn ${
 const value = (text) => `<span class="value">${text}</span>`;
 const change = (from, to) => `<span class="value"><span class="from">${from}</span><span class="arrow">${icon("arrow-right", 12)}</span><span class="to">${to}</span></span>`;
 const row = (label, desc, side) => `<div class="row"><div class="text"><div class="label">${label}</div>${desc ? `<div class="desc">${desc}</div>` : ""}</div>${side ? `<div class="side">${side}</div>` : ""}</div>`;
-const status = (lead, label, desc, side) => `<div class="row status"><div class="lead">${lead}</div><div class="text"><div class="label">${label}</div><div class="desc">${desc}</div></div><div class="side">${side}</div></div>`;
+const status = (lead, label, desc, side) => `<div class="row status"><div class="lead">${lead}</div><div class="text"><div class="label">${label}</div>${desc ? `<div class="desc">${desc}</div>` : ""}</div><div class="side">${side}</div></div>`;
 const group = (title, inner) => `<section class="group">${title ? `<h3>${title}</h3>` : ""}<div class="card">${inner}</div></section>`;
 
 const CHECK = button("Check for updates");
-const CHANNEL = row("Channel", "Every build published on GitHub. Draggy checks at launch and every six hours.", value("Releases"));
+const CHANNEL = row("Channel", null, value("Releases"));
 
 function versions(parts = {}) {
   return group("Versions", [
-    row("Draggy", "The app you are using.", parts.app ?? value(NOW.app)),
-    row("Core", "Agents, tools and the local API. Built into the app, so it updates with it.", parts.core ?? value(NOW.core)),
-    row("Local engine", parts.engineDesc ?? "llama.cpp, Vulkan build. Runs models on this computer and updates on its own.", parts.engine ?? value(NOW.engine)),
-    row("Sandbox image", "Debian 13 for commands in the sandbox. Set by the app version.", value(NOW.image)),
-    row("Models", "Qwen3.5-9B, gemma-4-E4B-it, Llama-3.2-1B-Instruct. Files stay as downloaded.", button("Open Models")),
+    row("Draggy", null, parts.app ?? value(NOW.app)),
+    row("Core", null, parts.core ?? value(NOW.core)),
+    row("Local engine", "llama.cpp, Vulkan build.", parts.engine ?? value(NOW.engine)),
+    row("Sandbox image", "Debian 13", value(NOW.image)),
   ].join(""));
 }
 
@@ -220,9 +219,9 @@ const STATES = {
     html: () => [
       group(null,
         status(icon("check-circle", 20, "ok"), "Draggy is up to date", "Checked today at 14:32.", CHECK) +
-        status(icon("download-simple", 20, "accent"), "Local engine b11203 is ready", "Downloaded and tested in the background. It replaces b11146 the next time Draggy starts.", button("Restart now")) +
+        status(icon("download-simple", 20, "accent"), "Local engine b11203 is ready", null, button("Restart now")) +
         CHANNEL),
-      versions({ engine: change("b11146", "b11203"), engineDesc: "llama.cpp, Vulkan build. Looks for a newer build every three days and takes one only after it has been out for three days." }),
+      versions({ engine: change("b11146", "b11203") }),
     ],
   },
   failed: {
