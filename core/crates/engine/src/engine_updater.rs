@@ -498,6 +498,18 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
+/// The tag of a build staged for the next launch, if one waits.
+pub fn pending_tag(platform: &Platform, user_data: &Path) -> Option<String> {
+    let pending = pending_dir(&platform.engine_dir(user_data));
+    if !pending.join(platform.server_name()).exists() {
+        return None;
+    }
+    read_engine_meta(&pending)
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 /// Whether the engine in place was swapped in and has not yet loaded a model.
 pub fn is_unconfirmed(platform: &Platform, user_data: &Path) -> bool {
     let llama_dir = platform.engine_dir(user_data);
@@ -617,10 +629,12 @@ mod tests {
         let platform = Platform::new(Os::Linux, Arch::X64, Env::default());
         let llama = platform.engine_dir(root.path());
         write_engine(&llama, r#"{"tag":"b100"}"#);
+        assert_eq!(pending_tag(&platform, root.path()), None);
         write_engine(
             &pending_dir(&llama),
             r#"{"tag":"b200","previousTag":"b100"}"#,
         );
+        assert_eq!(pending_tag(&platform, root.path()).as_deref(), Some("b200"));
 
         let applied = apply_pending_engine(&platform, root.path(), 0);
         assert_eq!(
@@ -637,6 +651,7 @@ mod tests {
         );
         assert!(is_unconfirmed(&platform, root.path()));
         assert!(!pending_dir(&llama).exists());
+        assert_eq!(pending_tag(&platform, root.path()), None);
 
         assert!(confirm_engine(&platform, root.path()));
         assert!(!is_unconfirmed(&platform, root.path()));
