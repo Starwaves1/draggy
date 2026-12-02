@@ -4,7 +4,6 @@
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Output;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -56,8 +55,9 @@ fn wsl_dir_in(program_files: Option<std::ffi::OsString>) -> PathBuf {
 pub const ANSWER: Duration = Duration::from_secs(90);
 /// WSL's VM stops about 30 s after its last call, and a boot slowed by load then fails with this error code.
 const SLOW_BOOT: &str = "E_FAIL";
-/// Calls in all for one that fails with SLOW_BOOT, and the pause before each new try.
-const TRIES: u32 = 3;
+/// Calls in all for one that fails with SLOW_BOOT, and the pause before each new try. On a test machine with every
+/// core busy, up to six boots in a row failed, each after 20 to 45 s.
+pub(super) const TRIES: u32 = 5;
 const RETRY_PAUSE: Duration = Duration::from_secs(1);
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
@@ -318,7 +318,7 @@ pub async fn run_within<S: AsRef<OsStr>>(
     program: &Path,
     args: &[S],
     limit: Duration,
-) -> Result<Output, String> {
+) -> Result<spawn::Finished, String> {
     match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
         Ok(Ok(output)) => Ok(output),
         Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
@@ -336,11 +336,14 @@ pub async fn call<S: AsRef<OsStr>>(
     wslc: &Path,
     args: &[S],
     limit: Duration,
-) -> Result<Output, String> {
+) -> Result<spawn::Finished, String> {
     let mut tries = 1;
     loop {
         let output = run_within(wslc, args, limit).await?;
-        if output.status.success() || tries == TRIES || !slow_boot(&output) {
+        let failed_boot = [&output.stdout, &output.stderr]
+            .iter()
+            .any(|stream| boot_failed(&String::from_utf8_lossy(stream)));
+        if output.status.success() || tries == TRIES || !failed_boot {
             return Ok(output);
         }
         tracing::info!(target: "tools.vm", tries, "WSL's VM did not boot, trying again");
@@ -349,13 +352,9 @@ pub async fn call<S: AsRef<OsStr>>(
     }
 }
 
-/// WSL names the error by its code after localized words, so the code alone decides.
-fn slow_boot(output: &Output) -> bool {
-    [&output.stdout, &output.stderr].iter().any(|stream| {
-        String::from_utf8_lossy(stream)
-            .split_whitespace()
-            .any(|word| word == SLOW_BOOT)
-    })
+/// Whether wslc said its VM failed to boot. WSL names the error by its code after localized words, so the code decides.
+pub fn boot_failed(said: &str) -> bool {
+    said.split_whitespace().any(|word| word == SLOW_BOOT)
 }
 
 /// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait.
