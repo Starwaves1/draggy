@@ -335,7 +335,7 @@ fn offer(app: &AppHandle, update: Update) {
     let released_at = update
         .date
         .map(|date| date.unix_timestamp().saturating_mul(1000));
-    let size = feed_size(&update.raw_json, &update.target);
+    let size = feed_size(&update.raw_json, update.download_url.as_str());
     *lock(&FOUND) = Some(Arc::new(update));
     set(app, |s| {
         s.status = "available";
@@ -426,9 +426,15 @@ fn reason_of(error: &Error) -> &'static str {
     }
 }
 
-/// The size the feed gives for this system's file; older feeds have none.
-fn feed_size(feed: &Value, target: &str) -> Option<u64> {
-    feed.get("platforms")?.get(target)?.get("size")?.as_u64()
+/// The size the feed gives for the file this update downloads; older feeds have none.
+/// Found by URL: the updater's `target` is only the OS, not the feed's `linux-x86_64` style key.
+fn feed_size(feed: &Value, url: &str) -> Option<u64> {
+    feed.get("platforms")?
+        .as_object()?
+        .values()
+        .find(|entry| entry.get("url").and_then(Value::as_str) == Some(url))?
+        .get("size")?
+        .as_u64()
 }
 
 fn may_install(status: &str, version: Option<&str>, current: &str) -> bool {
@@ -530,14 +536,16 @@ mod tests {
     }
 
     #[test]
-    fn the_size_comes_from_this_systems_feed_entry() {
+    fn the_size_comes_from_the_feed_entry_the_update_downloads() {
         let feed = json!({ "platforms": {
-            "linux-x86_64": { "url": "u", "size": 190_000_000 },
-            "windows-x86_64": { "url": "w" }
+            "linux-x86_64": { "url": "https://x/a.AppImage", "size": 190_000_000 },
+            "linux-x86_64-deb": { "url": "https://x/a.deb", "size": 90_000_000 },
+            "windows-x86_64": { "url": "https://x/a.exe" }
         }});
-        assert_eq!(feed_size(&feed, "linux-x86_64"), Some(190_000_000));
-        assert_eq!(feed_size(&feed, "windows-x86_64"), None);
-        assert_eq!(feed_size(&feed, "darwin-aarch64"), None);
+        assert_eq!(feed_size(&feed, "https://x/a.AppImage"), Some(190_000_000));
+        assert_eq!(feed_size(&feed, "https://x/a.deb"), Some(90_000_000));
+        assert_eq!(feed_size(&feed, "https://x/a.exe"), None);
+        assert_eq!(feed_size(&feed, "https://x/other"), None);
     }
 
     #[test]
