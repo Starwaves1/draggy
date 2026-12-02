@@ -52,8 +52,8 @@ export async function refreshSandbox(): Promise<void> {
   try {
     const status = await api.status();
     publish({ status });
-    // The Draggy installer set up WSL before Windows restarted, so the download goes on by itself, once: a failure
-    // stays in the notice with its button.
+    // Running the Draggy installer asked for the sandbox, so the download starts by itself, once: a failure stays in
+    // the notice with its button.
     if (status.state === "missing" && status.resume === true && !resumed) {
       resumed = true;
       void installSandbox();
@@ -63,7 +63,7 @@ export async function refreshSandbox(): Promise<void> {
   }
 }
 
-/** Downloads and sets up the VM. Call it only after the user agreed to the download. */
+/** Downloads and sets up the VM. Call it only after the user agreed to the download; running the installer counts. */
 export async function installSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api || state.installing) return;

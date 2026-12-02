@@ -16,6 +16,35 @@ const SCOPE: &str = "proc.elevate";
 /// The exit code Windows gives when the UAC prompt is declined.
 pub const DECLINED: i64 = 1223;
 
+/// Whether this process runs as administrator, or might: a token that cannot be read counts as elevated.
+#[cfg(windows)]
+pub fn is_elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = HANDLE::default();
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut size = 0u32;
+    // SAFETY: the token handle is ours and closed here; the buffer is a TOKEN_ELEVATION of the size passed.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return true;
+        }
+        let read = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(std::ptr::from_mut(&mut elevation).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        );
+        let _ = CloseHandle(token);
+        read.is_err() || elevation.TokenIsElevated != 0
+    }
+}
+
 pub fn batch_text(command: &str, cwd: &Path) -> String {
     format!("@echo off\r\ncd /d \"{}\"\r\n{command}\r\n", cwd.display())
 }

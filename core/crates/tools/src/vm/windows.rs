@@ -23,8 +23,10 @@ const IMPORT: Duration = Duration::from_secs(30 * 60);
 /// Windows keeps this key while an enabled feature, such as Virtual Machine Platform, waits for a restart.
 const REBOOT_PENDING: &str =
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
-/// Written when the user asked for the whole setup, so the import continues on its own after the restart.
+/// Written when the user asked for the whole setup, or ran the installer, so the app imports without asking again.
 const REQUESTED: &str = "setup-requested";
+/// Held while an import runs, so the app and the installer's step never import at the same time.
+const LOCK: &str = "install.lock";
 /// Windows' code for a UAC prompt the user declined (ERROR_CANCELLED), which the install script exits with.
 const DECLINED: i32 = 1223;
 /// What WSL says when it cannot start its VM. The second came, measured, with Virtual Machine Platform off.
@@ -128,6 +130,12 @@ impl Setup {
         self.requested().is_file()
     }
 
+    /// Leaves the marker that makes the app import the pinned image by itself when it next starts.
+    pub fn request(&self) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        std::fs::write(self.requested(), "").map_err(|error| error.to_string())
+    }
+
     async fn check(&self) -> Status {
         let (Some(download), Some(image)) = (self.download(), self.image()) else {
             return Status::Unavailable {
@@ -147,7 +155,11 @@ impl Setup {
         }
         let answer = run(&self.wslc(), &["image", "inspect", &image], PROBE).await;
         match answer {
-            Ok(output) if output.success => Status::Ready,
+            Ok(output) if output.success => {
+                // Once the image is there the request is done; left over, it would import again after a removal.
+                let _ = std::fs::remove_file(self.requested());
+                Status::Ready
+            }
             // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
             Ok(output) => match self.has_image(&image).await {
                 Some(false) => Status::Missing {
@@ -204,8 +216,7 @@ impl Setup {
         let Status::NeedsWsl { reason, .. } = self.status().await else {
             return Ok(());
         };
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        std::fs::write(self.requested(), "").map_err(|error| error.to_string())?;
+        self.request()?;
         let script = elevate_script(&self.system.join("wsl.exe"), reason);
         let args = ["-NoProfile", "-NonInteractive", "-Command", &script];
         let output = run(&self.powershell(), &args, IMPORT).await;
@@ -231,6 +242,7 @@ impl Setup {
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        let _lock = self.lock().await?;
         self.forget();
         match self.status().await {
             Status::Ready => return self.done(),
@@ -244,7 +256,6 @@ impl Setup {
         let (Some(download), Some(image)) = (self.download(), self.image()) else {
             return Err("The sandbox does not run on this processor.".into());
         };
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         let part = fetch_checked(&self.dir, &fetch, &download).await?;
         let tarball = self.dir.join(&download.file);
         let result = match std::fs::rename(&part, &tarball) {
@@ -262,6 +273,62 @@ impl Setup {
             Ok(output) => Err(format!("The image could not be imported: {}", output.text)),
             Err(error) => Err(format!("The image could not be imported: {error}")),
         }
+    }
+
+    /// Waits while another process, such as the installer's step, imports, then holds the lock until dropped.
+    async fn lock(&self) -> Result<std::fs::File, String> {
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        let file = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(LOCK))
+            .map_err(|error| error.to_string())?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.to_string()),
+            }
+        }
+    }
+
+    /// The installer's step, `Draggy.exe --set-up-sandbox`: `install`, telling `say` each step. An elevated process
+    /// imports into a WSL session the app never sees, so there it leaves the marker for the app instead.
+    pub async fn install_unattended<F, Fut>(
+        &self,
+        elevated: bool,
+        fetch: F,
+        say: &dyn Fn(&str),
+    ) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        if elevated {
+            self.request()?;
+            say(
+                "This installer runs as administrator, so Draggy sets up the command sandbox when it starts.",
+            );
+            return Ok(());
+        }
+        self.install(|download: Download, dest: PathBuf| {
+            say(&format!(
+                "Downloading the command sandbox ({} MB).",
+                download.size.div_ceil(1_000_000)
+            ));
+            let fetching = fetch(download, dest);
+            async move {
+                fetching.await?;
+                say("Checking the download and importing it into WSL. This takes a few minutes.");
+                Ok(())
+            }
+        })
+        .await?;
+        say("The command sandbox is set up.");
+        Ok(())
     }
 
     fn done(&self) -> Result<(), String> {
@@ -540,8 +607,14 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             &french_wslc("echo '{\"Repository\":\"debian\",\"Tag\":\"13\"}'"),
         );
         assert_eq!(status().await, Status::Missing { bytes });
+        // The marker waits through every state but the one where the image is there.
+        let marker = machine.path("data").join(REQUESTED);
+        std::fs::write(&marker, "").expect("writes");
+        assert_eq!(status().await, Status::Missing { bytes });
+        assert!(marker.exists());
         machine.program("wsl/wslc.exe", "exit 0");
         assert_eq!(status().await, Status::Ready);
+        assert!(!marker.exists(), "a ready image clears the request");
         machine.program(
             "wsl/wslc.exe",
             "echo 'Error code: HCS_E_SERVICE_NOT_AVAILABLE' >&2; exit 1",
@@ -705,6 +778,191 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         );
         let error = broken.setup().install_wsl().await.expect_err("failed");
         assert_eq!(error, "WSL's installer failed: Le service ne répond pas.");
+    }
+
+    /// wslc that lacks the image until `import` has run, which takes a moment as a real import does.
+    #[cfg(unix)]
+    fn importing_wslc(machine: &fake::Machine) -> String {
+        let imported = machine.path("imported");
+        format!(
+            r#"case "$1 $2" in "image inspect") [ -f '{0}' ] && exit 0; echo "Image introuvable."; exit 1;; "image list") exit 0;; import*) sleep 0.3; : > '{0}'; exit 0;; esac"#,
+            imported.display()
+        )
+    }
+
+    #[cfg(unix)]
+    fn imports(machine: &fake::Machine) -> usize {
+        let wslc = machine.path("wsl/wslc.exe");
+        let prefix = format!("{} import ", wslc.display());
+        machine
+            .calls()
+            .lines()
+            .filter(|line| line.starts_with(&prefix))
+            .count()
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone, Copy, Debug)]
+    enum Wsl {
+        Missing,
+        WithoutImage,
+        WithImage,
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone, Copy, Debug)]
+    enum Fetch {
+        Works,
+        Offline,
+        Wrong,
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_installer_step_imports_as_the_user_or_leaves_it_to_the_app() {
+        struct Case {
+            name: &'static str,
+            elevated: bool,
+            wsl: Wsl,
+            fetch: Fetch,
+            marked: bool,
+            error: Option<&'static str>,
+            marked_after: bool,
+            imported: usize,
+        }
+        let case = |name, elevated, wsl, fetch, marked| Case {
+            name,
+            elevated,
+            wsl,
+            fetch,
+            marked,
+            error: None,
+            marked_after: false,
+            imported: 0,
+        };
+        let cases = [
+            Case {
+                imported: 1,
+                ..case("imports", false, Wsl::WithoutImage, Fetch::Works, false)
+            },
+            Case {
+                imported: 1,
+                ..case(
+                    "imports and clears the marker",
+                    false,
+                    Wsl::WithoutImage,
+                    Fetch::Works,
+                    true,
+                )
+            },
+            case("already set up", false, Wsl::WithImage, Fetch::Works, true),
+            Case {
+                marked_after: true,
+                ..case("elevated", true, Wsl::WithoutImage, Fetch::Works, false)
+            },
+            Case {
+                error: Some("WSL is not installed yet."),
+                ..case("no WSL", false, Wsl::Missing, Fetch::Works, false)
+            },
+            Case {
+                error: Some("offline"),
+                ..case(
+                    "download fails",
+                    false,
+                    Wsl::WithoutImage,
+                    Fetch::Offline,
+                    false,
+                )
+            },
+            Case {
+                error: Some("does not match its pinned SHA-256"),
+                marked_after: true,
+                ..case(
+                    "download is not the pin",
+                    false,
+                    Wsl::WithoutImage,
+                    Fetch::Wrong,
+                    true,
+                )
+            },
+        ];
+        for case in cases {
+            let name = case.name;
+            let machine = fake::Machine::new();
+            machine.program("system/WindowsPowerShell/v1.0/powershell.exe", "exit 0");
+            match case.wsl {
+                Wsl::Missing => {}
+                Wsl::WithoutImage => machine.program("wsl/wslc.exe", &importing_wslc(&machine)),
+                Wsl::WithImage => machine.program("wsl/wslc.exe", "exit 0"),
+            }
+            if case.marked {
+                std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
+            }
+            let fetch = |_: Download, dest: PathBuf| async move {
+                match case.fetch {
+                    Fetch::Works => {
+                        std::fs::write(dest, "image").map_err(|error| error.to_string())
+                    }
+                    Fetch::Offline => {
+                        std::fs::write(dest, "ima").expect("writes");
+                        Err("offline".to_owned())
+                    }
+                    Fetch::Wrong => {
+                        std::fs::write(dest, "other").map_err(|error| error.to_string())
+                    }
+                }
+            };
+            let said = Mutex::new(Vec::<String>::new());
+            let say = |line: &str| said.lock().expect("lock").push(line.to_owned());
+            let setup = machine.setup().with_download(download_of("image"));
+            let result = setup.install_unattended(case.elevated, fetch, &say).await;
+            match case.error {
+                None => assert_eq!(result, Ok(()), "{name}"),
+                Some(error) => {
+                    let got = result.expect_err(name);
+                    assert!(got.contains(error), "{name}: {got}");
+                }
+            }
+            assert_eq!(setup.resume_pending(), case.marked_after, "{name}");
+            assert_eq!(imports(&machine), case.imported, "{name}");
+            // Neither the administrator step nor, when elevated, WSL itself is ever called.
+            assert!(!machine.calls().contains("powershell"), "{name}");
+            if case.elevated {
+                assert!(!machine.calls().contains("wslc"), "{name}");
+            }
+            // Nothing downloaded stays behind, whole or partial.
+            let left: Vec<_> = std::fs::read_dir(machine.path("data"))
+                .expect("lists")
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .filter(|file| file != LOCK && file != REQUESTED)
+                .collect();
+            assert!(left.is_empty(), "{name}: {left:?}");
+            let said = said.into_inner().expect("lock");
+            if case.error.is_none() {
+                assert!(said.last().is_some_and(|line| !line.is_empty()), "{name}");
+            }
+            if case.imported == 1 {
+                assert!(
+                    said[0].starts_with("Downloading the command sandbox ("),
+                    "{said:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_app_does_not_import_while_the_installer_imports() {
+        let machine = fake::Machine::new();
+        machine.program("wsl/wslc.exe", &importing_wslc(&machine));
+        let fetch = |_: Download, dest: PathBuf| async move {
+            std::fs::write(dest, "image").map_err(|error| error.to_string())
+        };
+        let installer = machine.setup().with_download(download_of("image"));
+        let app = machine.setup().with_download(download_of("image"));
+        let (first, second) = tokio::join!(installer.install(fetch), app.install(fetch));
+        assert_eq!((first, second), (Ok(()), Ok(())));
+        assert_eq!(imports(&machine), 1, "{}", machine.calls());
     }
 
     /// The containers `sweep_runs` removed when Get-Process answers with `processes`.

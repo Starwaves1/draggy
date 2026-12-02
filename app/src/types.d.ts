@@ -1519,7 +1519,7 @@ export interface ExchangeRates {
 /** Where the model's commands can run on Linux. */
 export type SandboxStatus =
   | { state: "ready" }
-  /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
+  /** `resume` on Windows: the installer asked for the setup, so the download starts without asking. */
   | { state: "missing"; bytes: number; resume?: boolean }
   /** Windows: WSL is missing or too old. The Draggy installer sets it up; the app does not, since it needs administrator rights. */
   | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }

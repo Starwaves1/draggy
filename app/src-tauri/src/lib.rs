@@ -291,6 +291,31 @@ fn adopt_login_path() {
     }
 }
 
+/// A step that runs instead of the app and exits, or None to start the app. The installer runs
+/// `Draggy.exe --set-up-sandbox` as the user, and its exit code decides the installer's message.
+pub fn headless() -> Option<std::process::ExitCode> {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--set-up-sandbox")
+    {
+        let result = paths::data_dir(std::env::var_os("APPDATA"))
+            .and_then(|dir| terminals::vm::set_up_from_installer(&dir));
+        return Some(match result {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                use std::io::Write;
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "The command sandbox was not set up: {error}"
+                );
+                std::process::ExitCode::FAILURE
+            }
+        });
+    }
+    None
+}
+
 pub fn run() {
     #[cfg(unix)]
     adopt_login_path();

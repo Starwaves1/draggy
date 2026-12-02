@@ -142,7 +142,10 @@ where
 {
     let part = dir.join(format!("{}.part", download.file));
     let _ = std::fs::remove_file(&part);
-    fetch(download.clone(), part.clone()).await?;
+    if let Err(error) = fetch(download.clone(), part.clone()).await {
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
     let path = part.clone();
     let hash = tokio::task::spawn_blocking(move || sha256_file(&path))
         .await

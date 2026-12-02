@@ -83,8 +83,8 @@ mod host {
         return setup.status().await;
     }
 
-    /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
-    /// the restart WSL needs, so the renderer goes on with it.
+    /// The status, and on Windows `resume` when the Draggy installer left the import to the app, as after the restart
+    /// WSL needs or a silent install, so the renderer goes on with it.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
         let status = serde_json::to_value(current(setup).await)
@@ -107,14 +107,39 @@ mod host {
     }
 
     async fn fetch(download: Download, dest: PathBuf) -> Result<(), String> {
-        fetch_within(download, dest, STALL).await
+        fetch_within(download, dest, STALL, |_| {}).await
     }
 
-    /// Fails when the server sends nothing for `stall` or more than the pinned size.
+    /// `Draggy.exe --set-up-sandbox`, which the installer runs as the user: the app's import, each step printed for
+    /// the installer's details. It never runs an administrator step.
+    #[cfg(windows)]
+    pub fn set_up_from_installer(data_dir: &Path) -> Result<(), String> {
+        let say = |line: &str| {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+        };
+        let fetch = |download, dest| {
+            fetch_within(download, dest, STALL, move |percent| {
+                say(&format!("Downloaded {percent}%."));
+            })
+        };
+        let setup = Setup::new(data_dir.join("sandbox").join("wsl"));
+        let elevated = super::super::elevate::is_elevated();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?
+            .block_on(setup.install_unattended(elevated, fetch, &say))
+    }
+
+    /// Fails when the server sends nothing for `stall` or more than the pinned size. Tells `progress` each tenth.
     async fn fetch_within(
         download: Download,
         dest: PathBuf,
         stall: Duration,
+        progress: impl Fn(u64),
     ) -> Result<(), String> {
         use std::io::Write;
 
@@ -131,6 +156,7 @@ mod host {
             .map_err(|error| failed(&error))?;
         let mut file = std::fs::File::create(&dest).map_err(|error| failed(&error))?;
         let mut received = 0u64;
+        let mut reported = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(|error| failed(&error))? {
             received += chunk.len() as u64;
             if received > download.size {
@@ -140,6 +166,11 @@ mod host {
                 )));
             }
             file.write_all(&chunk).map_err(|error| failed(&error))?;
+            let tenths = received * 10 / download.size.max(1);
+            if tenths > reported {
+                reported = tenths;
+                progress(tenths * 10);
+            }
         }
         Ok(())
     }
@@ -276,6 +307,7 @@ mod host {
                 serve(100, vec![1; 10]),
                 dir.path().join("disk"),
                 Duration::from_millis(300),
+                |_| {},
             )
             .await
             .expect_err("stalls");
@@ -289,6 +321,7 @@ mod host {
                 serve(1000, vec![1; 1000]),
                 dir.path().join("disk"),
                 Duration::from_secs(5),
+                |_| {},
             )
             .await
             .expect_err("too much");
@@ -338,8 +371,8 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     }
 }
 
-/// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
-/// the Draggy installer began before Windows restarted. It never runs an administrator step.
+/// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to finish the setup
+/// the Draggy installer asked for. It never runs an administrator step.
 pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     #[cfg(any(target_os = "linux", windows))]
     return host::install(data_dir, resource_dir).await;
