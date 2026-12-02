@@ -349,20 +349,22 @@ export interface RunnerProbe {
 }
 
 export interface UpdaterState {
-  status:
-    | "idle"
-    | "disabled"
-    | "checking"
-    | "available"
-    | "current"
-    | "downloading"
-    | "ready"
-    | "installing"
-    | "error";
+  status: "idle" | "disabled" | "checking" | "available" | "current" | "downloading" | "installing" | "error";
   version: string | null;
   percent: number;
   notes: string | null;
-  error: string | null;
+  /** When the update was published, in milliseconds. */
+  releasedAt?: number | null;
+  /** Bytes to download, when the feed says. */
+  size?: number | null;
+  /** With status "error": what failed. */
+  failed?: "check" | "download" | "install" | null;
+  /** Why, as a code: timeout, unreachable, server, feed or other. */
+  reason?: string | null;
+  /** A local engine build staged for the next launch. */
+  engine?: string | null;
+  /** When a check last got an answer, in milliseconds. */
+  checkedAt?: number | null;
 }
 
 export interface BrowserBarState {
@@ -2185,6 +2187,8 @@ declare global {
       sandbox: {
         /** Whether the Linux sandbox VM can run commands, and why not. `none` on other systems. */
         status: () => Promise<SandboxStatus>;
+        /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
+        image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
         install: () => Promise<{ success: boolean; error?: string }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
@@ -2287,8 +2291,11 @@ declare global {
 
       updater: {
         state: () => Promise<UpdaterState>;
-        check: () => Promise<UpdaterState>;
+        /** `auto` is a check the user did not ask for, which leaves the engine to its own pace. */
+        check: (options?: { auto?: boolean }) => Promise<UpdaterState>;
         install: () => Promise<UpdaterState>;
+        /** Restarts Draggy, which swaps a staged engine in. */
+        restart: () => Promise<null>;
         onState: (callback: (state: UpdaterState) => void) => Unsubscribe;
       };
 

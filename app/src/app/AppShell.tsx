@@ -1,8 +1,6 @@
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { buildLabel } from "./buildLabel";
-import { ReleaseNotes } from "../updates/ReleaseNotes";
 import { Icon } from "../ui/icons/Icon";
 import { Toast } from "../ui/Toast";
 import { CommandPalette, type PaletteItem } from "../ui/CommandPalette";
@@ -55,7 +53,7 @@ import { useSessions } from "./useSessions";
 import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
 import { rulesFor } from "../agent/permissionRules";
-import { useUpdateDialog } from "./useUpdateDialog";
+import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
 import { useProjectChecks } from "./useProjectChecks";
@@ -191,7 +189,7 @@ export default function AppShell({
   }, []);
 
   const store = useSessions();
-  const update = useUpdateDialog();
+  useRecheckOnline();
   const workspaces = useWorkspaces();
 
   const [mode, setMode] = useState<AppMode>(() =>
@@ -1412,52 +1410,6 @@ export default function AppShell({
       />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
-        {update.ready !== null && !update.dismissed && (
-          <div
-            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="update-ready-title"
-          >
-            <div className="mx-4 w-full max-w-sm rounded-2xl border border-rule bg-surface-raised p-6 shadow-xl">
-              <h2
-                id="update-ready-title"
-                className="text-base font-semibold"
-              >
-                {t("updateReadyTitle")}
-              </h2>
-
-              <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-                {update.ready
-                  ? `${t("updateReadyBody")} (${buildLabel(update.ready, t)})`
-                  : t("updateReadyBody")}
-              </p>
-
-              {update.notes && (
-                <div className="mt-3">
-                  <ReleaseNotes notes={update.notes} t={t} />
-                </div>
-              )}
-
-              <div className="mt-5 flex gap-2">
-                <button
-                  onClick={() => window.draggy?.updater.install()}
-                  className="flex-1 rounded-xl bg-[var(--bg-inverted)] px-4 py-2.5 text-xs font-medium text-action-fg transition-opacity hover:opacity-90"
-                >
-                  {t("updateInstallNow")}
-                </button>
-
-                <button
-                  onClick={update.dismiss}
-                  className="flex-1 rounded-xl border border-rule px-4 py-2.5 text-xs font-medium text-text-secondary transition-colors hover:text-text-primary"
-                >
-                  {t("updateLater")}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {compare !== undefined && (
           <CompareView
             entries={compare}

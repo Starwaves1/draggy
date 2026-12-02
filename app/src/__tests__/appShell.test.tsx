@@ -7,8 +7,7 @@ import { allTools } from "../tools/registry";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
 
-/** The shell around every screen: the settings overlay that has to stay mounted and opaque, and the
- * dialog offering an update that finished downloading. */
+/** The shell around every screen: the settings overlay that has to stay mounted and opaque. */
 
 describe("the app shell", () => {
   let api: FakeApi;
@@ -81,68 +80,6 @@ describe("the app shell", () => {
     fireEvent.keyDown(composer!, { key: ",", code: "Comma", ...modifier });
 
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
-  });
-
-  it("offers an update that was already downloaded when the window opened", async () => {
-    api.updaterState = { status: "ready", version: "9.9.9" };
-    render(<App />);
-
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    expect(screen.getByText(/9\.9\.9/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /install now/i })).toBeTruthy();
-  });
-
-  it("shows the build number and the release notes in the dialog", async () => {
-    api.updaterState = { status: "ready", version: "3.0.7", notes: "Faster start." };
-    render(<App />);
-
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    expect(screen.getByText(/build 7/)).toBeTruthy();
-    expect(screen.getByText("What's new")).toBeTruthy();
-    expect(screen.getByText("Faster start.")).toBeTruthy();
-  });
-
-  it("offers one that finishes while the window is open", async () => {
-    render(<App />);
-    await screen.findAllByText("Appearance");
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    await act(async () => api.updater.emit({ status: "ready", version: "9.9.9" }));
-
-    expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("stays quiet for a check that found nothing", async () => {
-    render(<App />);
-    await screen.findAllByText("Appearance");
-
-    await act(async () => api.updater.emit({ status: "current" }));
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("asks the main process to install when told to", async () => {
-    api.updaterState = { status: "ready", version: "9.9.9" };
-    render(<App />);
-
-    const install = await screen.findByRole("button", { name: /install now/i });
-    await act(async () => install.click());
-
-    expect(api.install).toHaveBeenCalled();
-  });
-
-  it("puts the dialog away for the rest of the session", async () => {
-    api.updaterState = { status: "ready", version: "9.9.9" };
-    render(<App />);
-
-    const later = await screen.findByRole("button", { name: /maybe later/i });
-    await act(async () => later.click());
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    // A later state change must not bring it back and interrupt the user again.
-    await act(async () => api.updater.emit({ status: "ready", version: "9.9.9" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("registers MCP tools when a server is switched on", async () => {

@@ -186,8 +186,11 @@ async fn update_step(app: &AppHandle) {
     let current = app.package_info().version.to_string();
     let update = match found {
         Ok(Ok(Some(update))) if updater::is_newer(&update.version, &current) => update,
-        Ok(Ok(_)) => return,
-        Ok(Err(error)) => return warn(app, "launch check failed", error.to_string()),
+        Ok(Ok(_)) => return updater::launch_checked(app, Ok(())),
+        Ok(Err(error)) => {
+            updater::launch_checked(app, Err(&error));
+            return warn(app, "launch check failed", error.to_string());
+        }
         Err(_) => return warn(app, "launch check timed out", String::new()),
     };
     set(app, |s| {
