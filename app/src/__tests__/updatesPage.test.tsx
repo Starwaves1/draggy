@@ -5,7 +5,8 @@ import { UpdatesPage } from "../settings/UpdatesPage";
 import { updatesKind, whenText } from "../settings/updatesState";
 import { useRecheckOnline } from "../app/useRecheckOnline";
 import { translations } from "../translations";
-import { defaultSettings } from "../app/settings";
+import { defaultSettings, loadSettings } from "../app/settings";
+import { SETTINGS_KEY } from "../storage";
 import { putOff } from "../updates/offer";
 import type { AppSettings, UpdaterState } from "../types";
 
@@ -265,5 +266,14 @@ describe("going back online", () => {
     renderHook(() => useRecheckOnline());
     window.dispatchEvent(new Event("online"));
     expect(api.check).toHaveBeenCalledWith({ auto: true });
+  });
+});
+
+describe("the auto-update switch", () => {
+  afterEach(() => localStorage.clear());
+
+  it("keeps a stored off value, which the next launch's splash reads", () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ autoUpdate: false }));
+    expect(loadSettings().autoUpdate).toBe(false);
   });
 });

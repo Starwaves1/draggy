@@ -132,11 +132,6 @@ export function loadSettings(): AppSettings {
     delete parsed.telegramMode;
     migrated = true;
   }
-  // Updating is always on now, with no setting.
-  if ("autoUpdate" in parsed) {
-    delete (parsed as { autoUpdate?: unknown }).autoUpdate;
-    migrated = true;
-  }
   // Auto memory is always on now, with no setting.
   if ("autoMemory" in parsed) {
     delete (parsed as { autoMemory?: unknown }).autoMemory;
