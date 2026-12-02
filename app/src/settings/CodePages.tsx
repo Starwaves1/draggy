@@ -13,7 +13,7 @@ import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, W
 import LintChecksSection from "./LintChecksSection";
 import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
-import { useSandbox } from "../app/sandbox";
+import { WSL_SANDBOX, useSandbox } from "../app/sandbox";
 
 type Translate = (key: string) => string;
 
@@ -165,7 +165,7 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
   if (status.state === "none") return null;
   return (
     <Group title={t("sandboxTitle")}>
-      <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
+      <Row label={t("sandboxNetwork")} description={t(WSL_SANDBOX ? "sandboxNetworkHintWindows" : "sandboxNetworkHint")}>
         <Toggle
           checked={settings.sandboxNetwork === true}
           onChange={(sandboxNetwork) => onUpdate({ sandboxNetwork })}

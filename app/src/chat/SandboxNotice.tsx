@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
-import { commandSandbox, installSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import { WSL_SANDBOX, commandSandbox, installSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
@@ -61,10 +61,14 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo);
   if (commands === "vm" && bootFailure !== null) {
-    return <div role="status" className="mb-2 px-1 text-[13px] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
+    return <div role="status" className="mb-2 px-1 text-[13px] text-danger">{`${t(WSL_SANDBOX ? "sandboxBootFailedWindows" : "sandboxBootFailed")} ${bootFailure}`}</div>;
   }
   if (status.state === "none" || status.state === "ready") return null;
 
+  const fallback =
+    commands === "host"
+      ? WSL_SANDBOX ? "sandboxFallbackYoloWindows" : "sandboxFallbackYolo"
+      : WSL_SANDBOX ? "sandboxFallbackWindows" : "sandboxFallback";
   const reason =
     status.state === "missing"
       ? t("sandboxMissing").replace("{size}", String(megabytes(status.bytes)))
@@ -73,7 +77,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
         : t(UNAVAILABLE[status.reason]);
   return (
     <div role="status" className="mb-2 px-1 text-[13px] text-text-secondary">
-      {t(commands === "host" ? "sandboxFallbackYolo" : "sandboxFallback")} {reason}
+      {t(fallback)} {reason}
       {status.state === "missing" && (
         <>
           {" "}
@@ -91,7 +95,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
       {asking && status.state === "missing" && (
         <ConfirmDialog
           title={t("sandboxConfirmTitle")}
-          body={t("sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
+          body={t(WSL_SANDBOX ? "sandboxConfirmBodyWindows" : "sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
           confirmLabel={t("sandboxConfirmDownload")}
           cancelLabel={t("cancel")}
           tone="primary"

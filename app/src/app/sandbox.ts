@@ -6,6 +6,9 @@ import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
 import type { SandboxGitNotice, SandboxStatus } from "../types";
 
+/** On Windows the sandbox is a container in WSL, not a VM, so the text that names it differs there. */
+export const WSL_SANDBOX = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+
 export interface SandboxState {
   status: SandboxStatus;
   installing: boolean;
