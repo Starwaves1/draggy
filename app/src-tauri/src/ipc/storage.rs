@@ -27,6 +27,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:stats" => db_stats);
     register!(registry, "db:import" => db_import);
     register!(registry, "db:load-chats" => db_load_chats);
+    register!(registry, "db:open-notice" => db_open_notice);
     register!(registry, "db:save-chat" => db_save_chat);
     register!(registry, "db:search-chats" => db_search_chats);
     register!(registry, "db:delete-chat" => db_delete_chat);
@@ -290,9 +291,18 @@ async fn db_stats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> 
     .await
 }
 
+/// Why the database is not open, or where a damaged one was moved, for the window to say once.
+async fn db_open_notice(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(app
+        .state::<AppState>()
+        .storage
+        .notice()
+        .unwrap_or(Value::Null))
+}
+
 async fn db_load_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let empty = json!({ "success": true, "chats": [] });
-    with_storage(&app, "db", empty, |storage| {
+    // A closed database is reported, not read as an empty one, so the renderer can say chats are not saved.
+    with_storage(&app, "db", closed(), |storage| {
         Ok(json!({ "success": true, "chats": storage.load_chats()? }))
     })
     .await

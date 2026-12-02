@@ -389,6 +389,7 @@ export default function AppShell({
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto"),
+    sandboxNetwork: effectiveSettings.sandboxNetwork === true,
     canElevate:
       mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
@@ -1058,6 +1059,7 @@ export default function AppShell({
     layout: currentDockLayout,
     onLayoutChange: updateDockLayout,
     onMessage: setViewToast,
+    onDefaultShellGone: () => updateSettings({ defaultShell: "" }),
     t,
   });
 
@@ -1537,6 +1539,13 @@ export default function AppShell({
           onClose={() => store.setStorageWarning(null)}
           tone="danger"
           title={store.storageWarning ?? undefined}
+        />
+
+        <Toast
+          open={Boolean(store.chatStorageProblem)}
+          onClose={store.dismissChatStorageProblem}
+          tone="danger"
+          title={store.chatStorageProblem ? Object.entries(store.chatStorageProblem.values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(store.chatStorageProblem.key)) : undefined}
         />
 
         <Toast

@@ -50,8 +50,8 @@ export function SegmentedControl<T extends string | number>({
 
     const padClasses = size === "dense" ? "p-0.5" : "p-1";
     const itemClasses = size === "dense"
-        ? "h-6 px-2.5 text-[11px] gap-1"
-        : "h-7 px-3 text-[12px] gap-1.5";
+        ? "h-6 px-2.5 text-[0.6875rem] gap-1"
+        : "h-7 px-3 text-[0.75rem] gap-1.5";
 
     return (
         <div
@@ -74,7 +74,7 @@ export function SegmentedControl<T extends string | number>({
                         onKeyDown={(e) => handleKeyDown(e, idx)}
                         className={`${fill ? "flex-1" : ""} inline-flex items-center justify-center font-medium rounded-pill transition-all duration-120 select-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary ${itemClasses} ${
                             isSelected
-                                ? "bg-surface-base text-text-primary shadow-xs ring-1 ring-inset ring-rule-control"
+                                ? "bg-surface-base text-text-primary shadow-xs"
                                 : "bg-transparent text-text-secondary hover:text-text-primary"
                         }`}
                     >
