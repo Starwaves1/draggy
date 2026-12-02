@@ -103,7 +103,7 @@ pub fn launcher(resource_dir: Option<&Path>) -> Option<PathBuf> {
     find_launcher(resource_dir, LAUNCHER)
 }
 
-/// The launcher built as `name`; Linux's VM launcher has no `.exe`.
+/// The launcher built as `name`; the VM launcher on Linux and macOS has no `.exe`.
 pub fn find_launcher(resource_dir: Option<&Path>, name: &str) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(dir) = resource_dir {

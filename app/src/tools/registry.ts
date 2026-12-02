@@ -28,7 +28,8 @@ export interface ToolParameter {
   enum?: string[];
 }
 
-/** Linux: `vm` in the sandbox VM, `none` on this computer after a yes because no VM can start, `host` in YOLO. */
+/** Linux and macOS: `vm` in the sandbox VM, `none` on this computer after a yes because no VM can start, `host` in
+ * YOLO. */
 export type CommandSandbox = "vm" | "none" | "host";
 
 export interface ToolEnvironment {

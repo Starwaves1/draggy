@@ -1,5 +1,5 @@
 //! The command sandbox for the CLI: the same one the app uses, in the same data folder, set up with
-//! `draggy sandbox install`. A libkrun VM on Linux, a WSL container on Windows.
+//! `draggy sandbox install`. A libkrun VM on Linux, a Virtualization.framework VM on macOS, a WSL container on Windows.
 
 use std::future::Future;
 use std::io::{BufRead, Read};
@@ -12,6 +12,8 @@ use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
 use draggy_tools::vm::git_guard::GitGuard;
 #[cfg(target_os = "linux")]
 use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
+#[cfg(target_os = "macos")]
+use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
 use draggy_tools::vm::setup::{Download, Status, Unavailable};
 #[cfg(windows)]
 use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
@@ -62,7 +64,7 @@ impl Vm {
 }
 
 /// `DRAGGY_SANDBOX_LAUNCHER`, else `draggy-sandbox` next to this program.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launcher() -> Option<PathBuf> {
     if let Some(path) =
         std::env::var_os("DRAGGY_SANDBOX_LAUNCHER").filter(|value| !value.is_empty())
@@ -90,13 +92,15 @@ fn setup() -> Result<Setup, String> {
     let dir = app_data::data_dir(std::env::var_os("APPDATA"))?.join("sandbox");
     #[cfg(target_os = "linux")]
     return Ok(Setup::new(dir.join("vm"), launcher(), lib_dir()));
+    #[cfg(target_os = "macos")]
+    return Ok(Setup::new(dir.join("vm"), launcher()));
     #[cfg(windows)]
     return Ok(Setup::new(dir.join("wsl")));
 }
 
-/// Linux looks at files; Windows asks WSL, which takes the runtime.
+/// Linux and macOS look at files; Windows asks WSL, which takes the runtime.
 fn current(setup: &Setup, runtime: &Handle) -> Status {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let _ = runtime;
         setup.status()
@@ -136,6 +140,10 @@ fn unavailable(reason: Unavailable) -> String {
         Unavailable::KvmDenied => {
             "this user cannot open /dev/kvm; add yourself to the kvm group".to_owned()
         }
+        Unavailable::NoHypervisor => {
+            "virtualization is not available on this Mac; it may itself be a VM without nested virtualization"
+                .to_owned()
+        }
         Unavailable::NoLauncher => {
             "draggy-sandbox is not next to draggy; set DRAGGY_SANDBOX_LAUNCHER to it".to_owned()
         }
@@ -172,7 +180,7 @@ pub fn open(
     if status != Status::Ready {
         return Err(reason(&status));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     setup.sweep_runs();
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
@@ -185,7 +193,7 @@ pub fn open(
     runtime.spawn(async move {
         #[cfg(windows)]
         setup.sweep_runs().await;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         drop(setup);
         let _ = booting.prepare(&folder, network).await;
     });

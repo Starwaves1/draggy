@@ -199,6 +199,12 @@ jobs:
           N: ${{ needs.prepare.outputs.n }}
         run: npm version "3.0.$N" --no-git-tag-version --allow-same-version
 
+      # The bundle carries the VM sandbox launcher, for Apple silicon only, since the guest is arm64; the app
+      # downloads the guest's disk and kernel itself.
+      - name: Build the sandbox launcher
+        working-directory: app/sandbox
+        run: cargo build --release
+
       - name: Build the Tauri app
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -223,6 +229,11 @@ jobs:
           app="$bundle/Draggy.app"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
+          # --deep leaves Contents/Resources alone, so the launcher keeps the entitlement stage-sidecars-mac.sh gave it.
+          launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
+          codesign --verify --strict "$launcher" || { echo "::error::the sandbox launcher's signature does not verify"; exit 1; }
+          codesign -d --entitlements - --xml "$launcher" | plutil -convert json -o - - | grep -qF '"com.apple.security.virtualization":true' \
+            || { echo "::error::the sandbox launcher lacks the virtualization entitlement"; exit 1; }
           for bin in "$app"/Contents/MacOS/*; do
             archs="$(lipo -archs "$bin")"
             case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::$bin is $archs, not universal"; exit 1 ;; esac

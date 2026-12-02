@@ -291,7 +291,7 @@ export interface CommandResult {
   shell?: string;
   /** Why the command ran in another shell than the one asked for. */
   notice?: string;
-  /** Linux sandbox VM: what the guest did to git in the project so far. */
+  /** Linux and macOS sandbox VM: what the guest did to git in the project so far. */
   gitNotice?: SandboxGitNotice;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
@@ -1520,7 +1520,7 @@ export interface ExchangeRates {
 export type SandboxStatus =
   | { state: "ready" }
   | { state: "missing"; bytes: number }
-  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noLauncher" | "noLibkrun" | "noZstd" }
+  | { state: "unavailable"; reason: "arch" | "noKvm" | "kvmDenied" | "noHypervisor" | "noLauncher" | "noLibkrun" | "noZstd" }
   | { state: "none" };
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
@@ -1647,7 +1647,7 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
-  /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
+  /** Linux and macOS: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
@@ -2183,7 +2183,7 @@ declare global {
       };
 
       sandbox: {
-        /** Whether the Linux sandbox VM can run commands, and why not. `none` on other systems. */
+        /** Whether the Linux or macOS sandbox VM can run commands, and why not. `none` on Windows. */
         status: () => Promise<SandboxStatus>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download. */
         install: () => Promise<{ success: boolean; error?: string }>;
@@ -2222,7 +2222,7 @@ declare global {
             elevated?: boolean;
             /** A chat with no project: run in its own folder, in the sandbox, with the network off. */
             chatFolder?: boolean;
-            /** Linux: the sandbox VM gets the network. */
+            /** Linux and macOS: the sandbox VM gets the network. */
             vmNetwork?: boolean;
           },
         ) => Promise<CommandResult>;

@@ -150,6 +150,12 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
 
+      # Staging signs the macOS launcher and the bundle config lists it, so it is built before both.
+      - name: Build the sandbox launcher (macOS)
+        if: runner.os == 'macOS'
+        working-directory: app/sandbox
+        run: cargo build --release
+
       # vendor/ is git-ignored, so the pinned node is fetched and checked against the platform's node pin.
       # cargo only checks that ffmpeg and ffprobe exist, so empty files stand in for them.
       - name: Stage the sidecars
