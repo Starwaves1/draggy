@@ -1,8 +1,10 @@
-//! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on
-//! Linux so far. Not wired into the app yet; issue #278 has the design and the measurements.
+//! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on Linux
+//! and Virtualization.framework on macOS so far. Not wired into the app yet; issue #278 has the design and the numbers.
 
 #[cfg(target_os = "linux")]
 pub mod krun;
+#[cfg(target_os = "macos")]
+pub mod vz;
 pub mod wire;
 
 use std::future::Future;
