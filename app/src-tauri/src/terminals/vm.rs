@@ -399,6 +399,8 @@ pub async fn prepare(
     }
 }
 
+#[cfg(windows)]
+pub use host::set_up_from_installer;
 #[cfg(any(target_os = "linux", windows))]
 pub use host::{VmRun, cancel, run, stop_all};
 
