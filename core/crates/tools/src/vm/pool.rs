@@ -20,6 +20,8 @@ struct Slot<B> {
     vm: OnceCell<Running<B>>,
     busy: AtomicUsize,
     last_used: Mutex<Instant>,
+    /// The runs in it by number, so a reset can cancel them.
+    runs: Mutex<HashMap<usize, CancelToken>>,
 }
 
 /// A VM and the project's turn, held from before its boot until after its stop, so a project never has two VMs
@@ -102,6 +104,7 @@ where
                     vm: OnceCell::new(),
                     busy: AtomicUsize::new(0),
                     last_used: Mutex::new(Instant::now()),
+                    runs: Mutex::new(HashMap::new()),
                 })
             })
             .clone();
@@ -154,8 +157,14 @@ where
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
-        let vm = self.vm(&busy, project).await?;
-        let result = vm.exec(request, cancel, limits).await;
+        let run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        lock(&busy.slot.runs).insert(run, cancel.clone());
+        let vm = self.vm(&busy, project).await;
+        let result = match vm {
+            Ok(vm) => vm.exec(request, cancel, limits).await,
+            Err(error) => Err(error),
+        };
+        lock(&busy.slot.runs).remove(&run);
         if let Err(SandboxError::Agent(_)) = &result {
             self.retire(project, &busy.slot);
         }
@@ -176,6 +185,23 @@ where
             tracing::warn!(target: "tools.vm", "vm unreachable, retired");
             tokio::spawn(stop_when_free(old));
         }
+    }
+
+    /// Cancels the project's runs and stops its VM. No VM boots for the project until the returned turn drops, so
+    /// its disk can be deleted meanwhile.
+    pub async fn stopped(&self, project: &Path) -> OwnedMutexGuard<()> {
+        let slot = lock(&self.slots).remove(project);
+        // Polled first, so the turn comes to this call before any run that starts after the stop.
+        let turn = self.turn(project).lock_owned();
+        let stop = async {
+            if let Some(slot) = slot {
+                for cancel in lock(&slot.runs).values() {
+                    cancel.cancel();
+                }
+                stop_when_free(slot).await;
+            }
+        };
+        tokio::join!(turn, stop).0
     }
 
     /// The projects with a VM running, for tests and diagnostics.
@@ -236,6 +262,12 @@ where
 }
 
 const RAM_MIB: u32 = 2048;
+
+static NEXT_RUN: AtomicUsize = AtomicUsize::new(0);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
 
 /// Up to four cores, leaving the rest to the app and the model.
 fn vcpus() -> u8 {
@@ -475,6 +507,44 @@ mod tests {
         idle.await.expect("joins");
         assert_eq!(log.starts.load(Ordering::SeqCst), 2);
         assert!(!log.overlapped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_reset_cancels_runs_stops_the_vm_and_holds_off_the_next_boot() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        let run_pool = pool.clone();
+        let running = tokio::spawn(async move {
+            run_pool
+                .exec(
+                    Path::new("/p"),
+                    false,
+                    &run("hang"),
+                    &CancelToken::new(),
+                    CaptureLimits::unbounded(),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let turn = tokio::time::timeout(Duration::from_secs(2), pool.stopped(project))
+            .await
+            .expect("the run is cancelled, so the stop does not wait for it");
+        let output = running.await.expect("joins").expect("ends");
+        assert!(output.cancelled, "the run was cancelled");
+        assert_eq!(log.stops.load(Ordering::SeqCst), 1, "the VM stopped");
+        assert!(pool.running().is_empty());
+
+        let next_pool = pool.clone();
+        let next = tokio::spawn(async move { next_pool.prepare(Path::new("/p"), false).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            log.starts.load(Ordering::SeqCst),
+            1,
+            "no boot while reset holds the turn"
+        );
+        drop(turn);
+        next.await.expect("joins").expect("starts");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

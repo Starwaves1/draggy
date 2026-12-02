@@ -4,11 +4,13 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
 
 use super::git_guard::Guarded;
 use super::krun::{KrunConfig, KrunSandbox};
 use super::pool::{IDLE_STOP, Pool};
+use super::project_disk::{self, ProjectDisk};
 pub use super::setup::{Download, Status, Unavailable};
 use super::setup::{ImageKind, fetch_checked, pinned};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
@@ -16,8 +18,11 @@ use crate::spawn::{self, CancelToken, CaptureLimits};
 
 static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
 
-/// The sandbox's folder under the app data: the root disk and each running VM's copy of it. `lib_dir` is the
-/// folder of the libkrun that ships with the program.
+/// How long a stop waits for the guest to write its files to the disk.
+const SYNC_WAIT: Duration = Duration::from_secs(10);
+
+/// The sandbox's folder under the app data: the root disk and each throwaway VM's copy of it, with the projects' kept
+/// disks beside it. `lib_dir` is the folder of the libkrun that ships with the program.
 #[derive(Clone, Debug)]
 pub struct Setup {
     dir: PathBuf,
@@ -26,6 +31,9 @@ pub struct Setup {
     kvm: PathBuf,
     /// Where `zstd` is looked for, PATH unless a test sets it.
     path: Option<std::ffi::OsString>,
+    /// Folders under it, such as chats without a project, boot a throwaway copy instead of a kept disk.
+    throwaway: Option<PathBuf>,
+    fresh_image: Arc<AtomicBool>,
 }
 
 impl Setup {
@@ -36,7 +44,15 @@ impl Setup {
             lib_dir,
             kvm: PathBuf::from("/dev/kvm"),
             path: std::env::var_os("PATH"),
+            throwaway: None,
+            fresh_image: Arc::default(),
         }
+    }
+
+    /// VMs for folders under `dir` get a copy of the root disk that is deleted at stop.
+    pub fn with_throwaway(mut self, dir: PathBuf) -> Self {
+        self.throwaway = Some(dir);
+        self
     }
 
     /// For tests: another device stands in for /dev/kvm.
@@ -70,6 +86,11 @@ impl Setup {
 
     fn runs(&self) -> PathBuf {
         self.dir.join("run")
+    }
+
+    /// `<data>/sandbox/projects`, beside this backend's folder.
+    fn projects(&self) -> PathBuf {
+        self.dir.with_file_name("projects")
     }
 
     pub fn status(&self) -> Status {
@@ -174,8 +195,50 @@ impl Setup {
         }
     }
 
+    /// Deletes project disks made from another image and those of folders gone for `ORPHAN_AFTER`.
+    pub fn sweep_projects(&self) {
+        let Some(image) = self.download() else { return };
+        if project_disk::sweep(
+            &self.projects(),
+            &self.root_image(&image),
+            SystemTime::now(),
+        ) {
+            self.fresh_image.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// True once after a sweep deleted disks because the pinned image changed, so the app says so a single time.
+    pub fn take_fresh_image(&self) -> bool {
+        self.fresh_image.swap(false, Ordering::SeqCst)
+    }
+
+    /// The bytes `project`'s kept disk takes on the host, or None when it has none.
+    pub fn disk_size(&self, project: &Path) -> Option<u64> {
+        ProjectDisk::new(&self.projects(), project).size()
+    }
+
+    /// Cancels `project`'s runs, stops its VM and deletes its disk, so the next command starts from the image.
+    pub async fn reset(&self, pool: &LinuxPool, project: &Path) -> Result<(), SandboxError> {
+        let _turn = pool.stopped(project).await;
+        ProjectDisk::new(&self.projects(), project)
+            .delete()
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::ResourceBusy => SandboxError::InUse,
+                _ => SandboxError::Boot(error.to_string()),
+            })
+    }
+
     /// What a VM for `vm.project` boots with. Call it once `status` is Ready.
     pub fn config(&self, vm: VmConfig) -> LinuxConfig {
+        let throwaway = self
+            .throwaway
+            .as_ref()
+            .is_some_and(|dir| vm.project.starts_with(dir));
+        let root = if throwaway {
+            Root::Copy(self.runs())
+        } else {
+            Root::Kept(ProjectDisk::new(&self.projects(), &vm.project))
+        };
         LinuxConfig {
             krun: KrunConfig {
                 vm,
@@ -187,7 +250,7 @@ impl Setup {
                     .unwrap_or_default(),
                 root_read_only: false,
             },
-            runs: self.runs(),
+            root,
         }
     }
 
@@ -211,13 +274,35 @@ async fn run_tool(program: &Path, args: &[&std::ffi::OsStr]) -> Result<(), Strin
     ))
 }
 
+/// Copies the image the way every VM's disk starts, sharing blocks where the file system can.
+pub(super) async fn copy_disk(image: &Path, dest: &Path) -> Result<(), String> {
+    run_tool(
+        Path::new("cp"),
+        &[
+            "--reflink=auto".as_ref(),
+            "--sparse=always".as_ref(),
+            image.as_os_str(),
+            dest.as_os_str(),
+        ],
+    )
+    .await
+}
+
 pub type LinuxPool = Pool<Guarded<LinuxVm>>;
 
 #[derive(Clone, Debug)]
 pub struct LinuxConfig {
     pub krun: KrunConfig,
-    /// Where each VM's own copy of the root disk goes; next to the image, so a reflink copy is possible.
-    pub runs: PathBuf,
+    pub root: Root,
+}
+
+/// Which root disk a VM boots.
+#[derive(Clone, Debug)]
+pub enum Root {
+    /// Its own copy in this folder, next to the image so a reflink copy is possible, deleted at stop.
+    Copy(PathBuf),
+    /// The project's kept disk, made from the image at the first boot.
+    Kept(ProjectDisk),
 }
 
 impl AsRef<VmConfig> for LinuxConfig {
@@ -235,10 +320,11 @@ impl Drop for RootCopy {
     }
 }
 
-/// A libkrun VM booted from its own throwaway copy of the root disk.
+/// A libkrun VM booted from the project's kept disk, or from its own throwaway copy of the root disk.
 pub struct LinuxVm {
     vm: KrunSandbox,
-    _root: RootCopy,
+    /// None for a kept disk.
+    copy: Option<RootCopy>,
 }
 
 impl Sandbox for LinuxVm {
@@ -246,27 +332,30 @@ impl Sandbox for LinuxVm {
 
     async fn start(mut config: LinuxConfig) -> Result<Self, SandboxError> {
         let boot = |error: String| SandboxError::Boot(error);
-        std::fs::create_dir_all(&config.runs).map_err(|error| boot(error.to_string()))?;
-        let root = RootCopy(config.runs.join(format!(
-            "{}-{}.ext4",
-            spawn::current_pid(),
-            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
-        )));
-        run_tool(
-            Path::new("cp"),
-            &[
-                "--reflink=auto".as_ref(),
-                "--sparse=always".as_ref(),
-                config.krun.root_disk.as_os_str(),
-                root.0.as_os_str(),
-            ],
-        )
-        .await
-        .map_err(boot)?;
-        config.krun.root_disk = root.0.clone();
+        let copy = match &config.root {
+            Root::Copy(runs) => {
+                std::fs::create_dir_all(runs).map_err(|error| boot(error.to_string()))?;
+                let copy = RootCopy(runs.join(format!(
+                    "{}-{}.ext4",
+                    spawn::current_pid(),
+                    NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+                )));
+                copy_disk(&config.krun.root_disk, &copy.0)
+                    .await
+                    .map_err(boot)?;
+                config.krun.root_disk = copy.0.clone();
+                Some(copy)
+            }
+            Root::Kept(disk) => {
+                config.krun.root_disk = disk
+                    .prepare(&config.krun.root_disk, &config.krun.vm.project)
+                    .await?;
+                None
+            }
+        };
         config.krun.root_read_only = false;
         let vm = KrunSandbox::start(config.krun).await?;
-        Ok(Self { vm, _root: root })
+        Ok(Self { vm, copy })
     }
 
     async fn exec(
@@ -278,7 +367,19 @@ impl Sandbox for LinuxVm {
         self.vm.exec(request, cancel, limits).await
     }
 
+    /// A kept disk is synced first, since the stop kills the VM; a guest that does not answer is killed anyway.
     async fn stop(self) {
+        if self.copy.is_none() {
+            let sync = ExecRequest {
+                command: "sync".into(),
+                ..ExecRequest::default()
+            };
+            let cancel = CancelToken::new();
+            let run = self.vm.exec(&sync, &cancel, CaptureLimits::unbounded());
+            if tokio::time::timeout(SYNC_WAIT, run).await.is_err() {
+                tracing::warn!(target: "tools.vm", "sync before stop timed out");
+            }
+        }
         self.vm.stop().await;
     }
 }
@@ -378,6 +479,72 @@ mod tests {
         assert_eq!(fetched.len(), 1);
         assert!(!fetched[0].exists(), "the bad file is deleted");
         assert!(matches!(setup.status(), Status::Missing { .. }));
+    }
+
+    fn vm(project: &Path) -> VmConfig {
+        VmConfig {
+            project: project.to_path_buf(),
+            network: false,
+            vcpus: 1,
+            ram_mib: 512,
+        }
+    }
+
+    #[test]
+    fn a_project_keeps_its_disk_and_a_chat_without_one_gets_a_copy() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chats = dir.path().join("chats");
+        let setup = setup(dir.path(), true).with_throwaway(chats.clone());
+        let project = dir.path().join("project");
+        match setup.config(vm(&project)).root {
+            Root::Kept(disk) => assert_eq!(
+                disk.disk(),
+                dir.path()
+                    .join("projects")
+                    .join(project_disk::key(&project))
+                    .join("disk.ext4")
+            ),
+            Root::Copy(_) => panic!("a project gets its kept disk"),
+        }
+        match setup.config(vm(&chats.join("c1"))).root {
+            Root::Copy(runs) => assert_eq!(runs, setup.runs()),
+            Root::Kept(_) => panic!("a chat without a project gets a throwaway copy"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reset_deletes_the_disk_and_a_new_image_is_reported_once() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = Arc::new(setup(dir.path(), true));
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).expect("mkdir");
+        let image = dir.path().join("old.ext4");
+        std::fs::write(&image, "old").expect("writes");
+        let disk = ProjectDisk::new(&setup.projects(), &project);
+        disk.prepare(&image, &project).await.expect("made");
+        assert!(setup.disk_size(&project).is_some());
+
+        let pool = Arc::clone(&setup).pool();
+        setup.reset(&pool, &project).await.expect("reset");
+        assert_eq!(setup.disk_size(&project), None);
+        assert!(disk.meta().is_none(), "project.json goes too");
+        setup
+            .reset(&pool, &project)
+            .await
+            .expect("nothing to reset");
+
+        disk.prepare(&image, &project).await.expect("made");
+        let held = std::fs::File::open(disk.disk()).expect("opens");
+        held.try_lock().expect("another process's VM");
+        let error = setup.reset(&pool, &project).await.expect_err("in use");
+        assert!(matches!(error, SandboxError::InUse), "{error}");
+        drop(held);
+
+        assert!(!setup.take_fresh_image());
+        setup.sweep_projects();
+        assert!(setup.take_fresh_image(), "the pinned image is not old.ext4");
+        assert!(!setup.take_fresh_image(), "said once");
+        assert_eq!(setup.disk_size(&project), None);
     }
 
     #[test]

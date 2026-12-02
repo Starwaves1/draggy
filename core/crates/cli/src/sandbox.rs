@@ -173,7 +173,10 @@ pub fn open(
         return Err(reason(&status));
     }
     #[cfg(target_os = "linux")]
-    setup.sweep_runs();
+    {
+        setup.sweep_runs();
+        setup.sweep_projects();
+    }
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
     let pool = Arc::clone(&setup).pool();

@@ -9,6 +9,8 @@ pub mod linux;
 #[cfg(any(windows, test))]
 mod mux;
 pub mod pool;
+#[cfg(target_os = "linux")]
+pub mod project_disk;
 pub mod proxy;
 pub mod setup;
 #[cfg(any(windows, test))]

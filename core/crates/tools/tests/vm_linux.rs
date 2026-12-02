@@ -157,27 +157,47 @@ async fn commands_run_in_the_guest_and_see_only_the_project() {
 }
 
 #[tokio::test]
-async fn the_guest_root_is_thrown_away_with_the_vm() {
+async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
     let Some(setup) = installed().await else {
         return;
     };
-    let pool = setup.pool();
+    let chats = tempfile::tempdir().expect("temp dir");
+    let setup = Arc::new((*setup).clone().with_throwaway(chats.path().to_path_buf()));
+    let pool = Arc::clone(&setup).pool();
     let project = tempfile::tempdir().expect("temp dir");
-    run(
-        &pool,
-        project.path(),
-        false,
-        "echo kept > /root/note && sync",
-    )
-    .await;
-    assert!(
-        run(&pool, project.path(), false, "cat /root/note")
-            .await
-            .success
-    );
+    let other = tempfile::tempdir().expect("temp dir");
+    let chat = chats.path().join("c1");
+    std::fs::create_dir(&chat).expect("mkdir");
+    for folder in [project.path(), chat.as_path()] {
+        assert!(
+            run(&pool, folder, false, "echo kept > /root/note")
+                .await
+                .success
+        );
+    }
     pool.stop_all().await;
+
     let again = run(&pool, project.path(), false, "cat /root/note").await;
-    assert!(!again.success, "a new VM starts from a clean root");
+    assert_eq!(
+        again.output.trim(),
+        "kept",
+        "the project's disk survives its VM"
+    );
+    let elsewhere = run(&pool, other.path(), false, "cat /root/note").await;
+    assert!(!elsewhere.success, "another project has its own disk");
+    let chat_again = run(&pool, &chat, false, "cat /root/note").await;
+    assert!(!chat_again.success, "a chat without a project starts clean");
+    assert!(setup.disk_size(&chat).is_none());
+
+    let size = setup.disk_size(project.path()).expect("a disk");
+    assert!(size < 4 << 30, "{size} bytes: the copy stays sparse");
+    for folder in [project.path(), other.path()] {
+        setup.reset(&pool, folder).await.expect("resets");
+        assert!(setup.disk_size(folder).is_none());
+    }
+    let reset = run(&pool, project.path(), false, "cat /root/note").await;
+    assert!(!reset.success, "a reset starts from the image");
+    setup.reset(&pool, project.path()).await.expect("resets");
     pool.stop_all().await;
 }
 

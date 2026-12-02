@@ -179,6 +179,11 @@ def main():
     mount("project", PROJECT, "virtiofs")
     for item in sys.argv[3:]:
         mount_read_only(item)
+    try:
+        # Hands blocks freed since the last boot back to the host's disk file; needs SYS_ADMIN, so before the drop.
+        subprocess.run(["/usr/sbin/fstrim", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
     drop_capabilities()
     if sys.argv[2] != "0":
         # Bound before the agent answers, so the first command finds it.

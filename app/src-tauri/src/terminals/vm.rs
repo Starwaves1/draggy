@@ -49,12 +49,13 @@ mod linux {
         VMS.get_or_init(|| {
             let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
             let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
-            let setup = Arc::new(Setup::new(
-                data_dir.join("sandbox").join("vm"),
-                launcher,
-                lib_dir,
-            ));
+            // Chats without a project keep a throwaway disk; projects keep theirs between VMs.
+            let setup = Arc::new(
+                Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir)
+                    .with_throwaway(data_dir.join("chats")),
+            );
             setup.sweep_runs();
+            setup.sweep_projects();
             let pool = Arc::clone(&setup).pool();
             pool.watch_idle();
             Vms { setup, pool }
