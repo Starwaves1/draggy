@@ -132,8 +132,13 @@ pub fn open(app: &AppHandle, data_dir: &Path) -> tauri::Result<()> {
     crate::paint_and_show(&window, data_dir)
 }
 
-/// Runs the startup: the update step unless this is first-run setup, then the main window.
-pub fn start(app: &AppHandle, setup: bool) {
+/// Whether the splash checks for an update and installs it: never during first-run setup or with auto-update off.
+fn runs_update_step(setup: bool, auto_update: bool) -> bool {
+    !setup && auto_update
+}
+
+/// Runs the startup: the update step when `runs_update_step` says so, then the main window.
+pub fn start(app: &AppHandle, setup: bool, auto_update: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let data_dir = app.state::<AppState>().storage.data_dir().to_path_buf();
@@ -145,7 +150,7 @@ pub fn start(app: &AppHandle, setup: bool) {
                 s.version = Some(current.clone());
             });
             hold(UPDATED_HOLD).await;
-        } else if !setup {
+        } else if runs_update_step(setup, auto_update) {
             update_step(&app).await;
         }
         launch(&app, setup).await;
@@ -335,6 +340,13 @@ mod tests {
         assert!(!updated(Some("1.4.0"), "1.3.0"));
         assert!(!updated(None, "1.3.0"));
         assert!(!updated(Some("garbage"), "1.3.0"));
+    }
+
+    #[test]
+    fn the_update_step_waits_for_setup_and_auto_update() {
+        assert!(runs_update_step(false, true));
+        assert!(!runs_update_step(true, true));
+        assert!(!runs_update_step(false, false));
     }
 
     #[test]

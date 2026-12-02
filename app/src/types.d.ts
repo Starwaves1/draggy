@@ -1649,6 +1649,8 @@ export interface AppSettings {
   budgets?: BudgetSettings;
   /** Fetch fresh prices and exchange rates in the background. */
   priceRefresh?: boolean;
+  /** Install app updates at startup and engine builds by themselves. Checks run either way. */
+  autoUpdate?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */

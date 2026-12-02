@@ -52,7 +52,9 @@ export function UpdatesPreview() {
               version="3.0.18"
               engine={{ tag: "b11146", runner: "vulkan" }}
               image={{ name: "trixie-20261130", suite: "trixie" }}
+              autoUpdate
               t={t}
+              onAutoUpdate={noop}
               onCheck={noop}
               onInstall={noop}
               onRestart={noop}

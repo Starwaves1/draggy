@@ -79,6 +79,7 @@ export const defaultSettings: AppSettings = {
   telegramMode: "chat",
   hookTrust: {},
   priceRefresh: true,
+  autoUpdate: true,
   displayCurrency: "USD",
 };
 

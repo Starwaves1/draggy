@@ -191,7 +191,7 @@ export default function SettingsPage(props: SettingsPageProps) {
 
         <main key={tab} className="flex-1 min-w-0 overflow-y-auto">
           <div className="mx-auto max-w-[720px] px-8 py-8">
-            {tab === "updates" && <UpdatesPage t={t} />}
+            {tab === "updates" && <UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "general" && <GeneralPage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "models" && (

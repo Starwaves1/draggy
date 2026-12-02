@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Button, Group, Page, Row } from "./Controls";
+import { Button, Group, Page, Row, Toggle } from "./Controls";
 import { buildLabel, versionLabel } from "../app/buildLabel";
 import { formatBytes } from "../formatBytes";
 import { swallowed } from "../logger";
 import { Icon, type IconName } from "../ui/icons/Icon";
 import { ReleaseNotes } from "../updates/ReleaseNotes";
-import type { UpdaterState } from "../types";
+import { putOff, useLaterVersion } from "../updates/offer";
+import type { AppSettings, UpdaterState } from "../types";
 import { dayText, updatesKind, whenText, type UpdatesKind } from "./updatesState";
 
 type Translate = (key: string) => string;
@@ -109,33 +110,28 @@ export interface UpdatesViewProps {
   version: string | null;
   engine: EngineInfo | null;
   image: { name: string; suite: string } | null;
+  autoUpdate: boolean;
   t: Translate;
+  onAutoUpdate: (on: boolean) => void;
   onCheck: () => void;
   onInstall: () => void;
   onRestart: () => void;
 }
 
-/** "Later" folds the offer for this version until Draggy restarts. */
-let laterVersion: string | null = null;
-
 /** The tab itself, on plain values, so every state can be drawn without the main process. */
-export function UpdatesView({ state, online, version, engine, image, t, onCheck, onInstall, onRestart }: UpdatesViewProps) {
-  const [later, setLater] = useState(laterVersion);
+export function UpdatesView({ state, online, version, engine, image, autoUpdate, t, onAutoUpdate, onCheck, onInstall, onRestart }: UpdatesViewProps) {
+  const later = useLaterVersion();
   const kind = updatesKind(state, online);
   const status = statusText(kind, state, t);
   const next = kind === "available" ? (state?.version ?? null) : null;
   const offered = state?.status === "available";
   const folded = offered && later === next;
-  const putOff = () => {
-    laterVersion = next;
-    setLater(next);
-  };
 
   let actions: React.ReactNode;
   if (kind === "available") {
     actions = (
       <div className="flex items-center gap-2">
-        {offered && !folded && <Button onClick={putOff}>{t("updateLater")}</Button>}
+        {offered && !folded && <Button onClick={() => putOff(next)}>{t("updateLater")}</Button>}
         <Button tone="primary" onClick={onInstall} disabled={!offered}>
           {t("updateInstallRestart")}
         </Button>
@@ -178,6 +174,9 @@ export function UpdatesView({ state, online, version, engine, image, t, onCheck,
         )}
         <Row label={t("updateChannel")}>
           <Value>{t("updateChannelReleases")}</Value>
+        </Row>
+        <Row label={t("updateAutoAtStartup")}>
+          <Toggle checked={autoUpdate} onChange={onAutoUpdate} label={t("updateAutoAtStartup")} />
         </Row>
       </Group>
       <Group title={t("updateVersions")}>
@@ -225,7 +224,7 @@ function useOnline(): boolean {
 
 const logged = () => swallowed("settings", "the main process already logged this call");
 
-export function UpdatesPage({ t }: { t: Translate }) {
+export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<UpdaterState | null>(null);
   const [engine, setEngine] = useState<EngineInfo | null>(null);
@@ -261,7 +260,9 @@ export function UpdatesPage({ t }: { t: Translate }) {
       version={version}
       engine={engine}
       image={image}
+      autoUpdate={settings.autoUpdate !== false}
       t={t}
+      onAutoUpdate={(autoUpdate) => onUpdate({ autoUpdate })}
       onCheck={() => updater?.check().then(setState).catch(logged())}
       onInstall={() => updater?.install().then(setState).catch(logged())}
       onRestart={() => updater?.restart().catch(logged())}

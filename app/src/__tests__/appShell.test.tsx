@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
 import { allTools } from "../tools/registry";
+import { translations } from "../translations";
+import { putOff } from "../updates/offer";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
 
@@ -243,5 +245,60 @@ describe("the chat and code switch", () => {
     await act(async () => screen.getByRole("radio", { name: "Chat" }).click());
     expect(screen.queryByText("Open a project")).toBeNull();
     expect(localStorage.getItem("draggy_mode")).toBe("chat");
+  });
+});
+
+describe("the update indicator in the title bar", () => {
+  let api: FakeApi;
+  const indicator = () => screen.queryByRole("button", { name: "Update to latest version" });
+  const available = (version: string) => ({ status: "available", version, percent: 0, notes: null });
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+    putOff(null);
+    window.history.pushState(null, "", "/");
+  });
+
+  it("stays empty with no update, and for a local engine build alone", async () => {
+    api.updaterState = { status: "current", version: null, percent: 0, notes: null };
+    render(<App />);
+    await screen.findAllByText("Appearance");
+    expect(indicator()).toBeNull();
+    await act(async () => api.updater.emit({ status: "current", version: null, percent: 0, notes: null, engine: "b11203" }));
+    expect(indicator()).toBeNull();
+  });
+
+  it("shows an available update and opens Settings on the Updates tab", async () => {
+    api.updaterState = available("3.0.19");
+    render(<App />);
+    const button = await screen.findByRole("button", { name: "Update to latest version" });
+    await act(async () => button.click());
+    expect(await screen.findByRole("switch", { name: "Auto-update at startup" })).toBeTruthy();
+  });
+
+  it("hides after Later for that version, and comes back for a newer one", async () => {
+    api.updaterState = available("3.0.19");
+    render(<App />);
+    const button = await screen.findByRole("button", { name: "Update to latest version" });
+    await act(async () => button.click());
+    await act(async () => screen.getByRole("button", { name: "Later" }).click());
+    expect(indicator()).toBeNull();
+    await act(async () => api.updater.emit(available("3.0.20")));
+    expect(indicator()).toBeTruthy();
+  });
+
+  it("is not there during first-run setup", async () => {
+    api.updaterState = available("3.0.19");
+    window.history.pushState(null, "", "/?onboarding=true");
+    render(<App />);
+    await screen.findByRole("heading", { name: translations.en.onbWelcomeTitle });
+    expect(indicator()).toBeNull();
   });
 });

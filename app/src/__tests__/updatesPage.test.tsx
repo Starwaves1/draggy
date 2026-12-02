@@ -5,7 +5,9 @@ import { UpdatesPage } from "../settings/UpdatesPage";
 import { updatesKind, whenText } from "../settings/updatesState";
 import { useRecheckOnline } from "../app/useRecheckOnline";
 import { translations } from "../translations";
-import type { UpdaterState } from "../types";
+import { defaultSettings } from "../app/settings";
+import { putOff } from "../updates/offer";
+import type { AppSettings, UpdaterState } from "../types";
 
 /** The Updates tab: each state the main process can report, the versions of each part, and offline. */
 
@@ -20,6 +22,10 @@ const at = (daysAgo: number, hours: number, minutes: number) => {
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 
 let listeners: ((state: UpdaterState) => void)[] = [];
+let settings: AppSettings;
+const onUpdate = vi.fn((patch: Partial<AppSettings>) => {
+  settings = { ...settings, ...patch };
+});
 let api: {
   state: UpdaterState;
   check: ReturnType<typeof vi.fn>;
@@ -40,6 +46,8 @@ function setOnline(online: boolean) {
 
 beforeEach(() => {
   listeners = [];
+  settings = defaultSettings;
+  onUpdate.mockClear();
   setOnline(true);
   api = {
     state: base({}),
@@ -71,12 +79,13 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  putOff(null);
   delete (window as { draggy?: unknown }).draggy;
 });
 
 async function show(state: Partial<UpdaterState>) {
   api.state = base(state);
-  render(<UpdatesPage t={t} />);
+  render(<UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />);
   await screen.findByText("trixie-20261130");
 }
 
@@ -91,6 +100,21 @@ describe("the Updates tab", () => {
     const check = screen.getByRole("button", { name: "Check for updates" });
     await act(async () => check.click());
     expect(api.check).toHaveBeenCalledOnce();
+  });
+
+  it("has an Auto-update at startup switch, on by default and with no hint under it", async () => {
+    await show({ status: "current" });
+    const toggle = screen.getByRole("switch", { name: "Auto-update at startup" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Auto-update at startup").nextElementSibling).toBeNull();
+    await act(async () => toggle.click());
+    expect(onUpdate).toHaveBeenCalledWith({ autoUpdate: false });
+  });
+
+  it("shows the switch off once turned off", async () => {
+    settings = { ...defaultSettings, autoUpdate: false };
+    await show({ status: "current" });
+    expect(screen.getByRole("switch", { name: "Auto-update at startup" }).getAttribute("aria-checked")).toBe("false");
   });
 
   it("leaves the time out before the first answered check", async () => {
@@ -207,7 +231,7 @@ describe("the Updates tab", () => {
     api.engineBuild = null;
     api.hasBinary = false;
     api.state = base({});
-    render(<UpdatesPage t={t} />);
+    render(<UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />);
     expect(await screen.findByText("Not installed")).toBeTruthy();
     expect(screen.queryByText("Sandbox image")).toBeNull();
     expect(screen.queryByText(/llama\.cpp/)).toBeNull();

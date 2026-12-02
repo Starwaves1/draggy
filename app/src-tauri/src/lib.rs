@@ -359,14 +359,18 @@ pub fn run() {
                 diag.info("appData", note, None);
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
+            let auto_update = ipc::updater::auto_update(&data_dir);
+            let swap_asked = ipc::updater::take_engine_swap_request(&data_dir);
             // A llama.cpp build the engine updater staged is swapped in before anything can start the engine.
-            let swap = draggy_engine::engine_updater::apply_pending_engine(
-                &engines::host_platform(),
-                &data_dir,
-                engines::now_ms(),
-            );
-            if swap.applied || swap.error.is_some() {
-                diag.info("engine", &format!("staged engine: {swap:?}"), None);
+            if ipc::updater::swaps_engine(auto_update, swap_asked) {
+                let swap = draggy_engine::engine_updater::apply_pending_engine(
+                    &engines::host_platform(),
+                    &data_dir,
+                    engines::now_ms(),
+                );
+                if swap.applied || swap.error.is_some() {
+                    diag.info("engine", &format!("staged engine: {swap:?}"), None);
+                }
             }
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(
@@ -398,13 +402,17 @@ pub fn run() {
             // The update checks and the filter lists wait for a finished setup; onboarding:complete starts them.
             let show_setup = app.state::<AppState>().storage.show_setup();
             if !show_setup {
-                // The splash runs the launch check, so the background checks start one interval later.
-                ipc::updater::start_after_launch_check(app.handle());
+                // With auto-update on the splash runs the launch check, so the background checks start one interval later.
+                if auto_update {
+                    ipc::updater::start_after_launch_check(app.handle());
+                } else {
+                    ipc::updater::start(app.handle());
+                }
                 browser::adblock::start(app.handle());
             }
             // The splash opens first and builds the main window once the update step is done.
             splash::open(app.handle(), &data_dir)?;
-            splash::start(app.handle(), show_setup);
+            splash::start(app.handle(), show_setup, auto_update);
             Ok(())
         })
         .on_window_event(|window, event| {

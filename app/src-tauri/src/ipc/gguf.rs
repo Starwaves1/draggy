@@ -272,7 +272,12 @@ pub(crate) async fn check_engine(app: &AppHandle, force: bool) -> Option<String>
             ),
         }
     }
-    pending_tag(&platform, &engines.user_data)
+    staged_engine(app)
+}
+
+/// The tag of the engine build waiting for the next launch, without asking the network.
+pub(crate) fn staged_engine(app: &AppHandle) -> Option<String> {
+    pending_tag(&host_platform(), &app.state::<AppState>().engines.user_data)
 }
 
 async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

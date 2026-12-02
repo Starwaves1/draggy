@@ -1,6 +1,7 @@
 //! Updater channels: the state stream, the check on request and the install trigger.
 //! Checks run at launch and every six hours; a download starts only when the user asks to install.
 //! Each check also asks the local engine's own updater, which stages llama.cpp builds by itself.
+//! With "Auto-update at startup" off, checks still run but nothing installs, downloads or swaps by itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CHANNEL: &str = "updater-state";
 /// When a check last got an answer, in milliseconds, kept in the data folder.
 const CHECKED_FILE: &str = "last-update-check.txt";
+/// Left by Restart now, so the next launch swaps in the staged engine even with auto-update off.
+const ENGINE_SWAP_FILE: &str = "engine-swap-requested";
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "updater:state" => state);
@@ -109,8 +112,44 @@ async fn install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 
 /// Restarts so a staged engine is swapped in before anything starts it.
 async fn restart(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    if let Some(state) = app.try_state::<AppState>()
+        && let Err(error) = std::fs::write(state.storage.data_dir().join(ENGINE_SWAP_FILE), "")
+    {
+        warn(
+            &app,
+            "engine swap request not saved",
+            Some(error.to_string()),
+        );
+    }
     crate::begin_quit(&app, true);
     Ok(Value::Null)
+}
+
+/// The "Auto-update at startup" setting, read from the saved settings so the splash has it before any window.
+pub(crate) fn auto_update(data_dir: &Path) -> bool {
+    auto_update_in(crate::theme::saved_settings(&data_dir.join("draggy.db")).as_deref())
+}
+
+/// On unless the settings say `autoUpdate: false`; missing or broken settings keep the default.
+fn auto_update_in(raw: Option<&str>) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|settings| settings.get("autoUpdate")?.as_bool())
+        != Some(false)
+}
+
+/// The engine updater downloads by itself only with auto-update on; the user's own check always runs it.
+fn engine_checks(forced: bool, auto: bool) -> bool {
+    forced || auto
+}
+
+/// A staged engine build is swapped in at launch by itself only with auto-update on, or after Restart now.
+pub(crate) fn swaps_engine(auto: bool, asked: bool) -> bool {
+    auto || asked
+}
+
+/// Whether the last run asked for the engine swap, clearing the request.
+pub(crate) fn take_engine_swap_request(data_dir: &Path) -> bool {
+    std::fs::remove_file(data_dir.join(ENGINE_SWAP_FILE)).is_ok()
 }
 
 /// Starts the launch check and the six-hour checks. Disabled in debug builds. Only the first call starts them.
@@ -267,6 +306,13 @@ async fn check(app: &AppHandle, forced: bool) {
 
 /// Asks the engine updater in the background, which stages a newer llama.cpp build for the next launch.
 fn check_engine(app: &AppHandle, force: bool) {
+    let auto = app
+        .try_state::<AppState>()
+        .is_none_or(|state| auto_update(state.storage.data_dir()));
+    if !engine_checks(force, auto) {
+        let staged = super::gguf::staged_engine(app);
+        return set(app, |s| s.engine = staged);
+    }
     if ENGINE_CHECKING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -514,6 +560,50 @@ mod tests {
             "feed"
         );
         assert_eq!(reason_of(&Error::EmptyEndpoints), "other");
+    }
+
+    #[test]
+    fn auto_update_is_on_unless_turned_off() {
+        assert!(auto_update_in(None));
+        assert!(auto_update_in(Some("not json")));
+        assert!(auto_update_in(Some(r#"{"theme":"dark"}"#)));
+        assert!(auto_update_in(Some(r#"{"autoUpdate":true}"#)));
+        assert!(!auto_update_in(Some(r#"{"autoUpdate":false}"#)));
+    }
+
+    #[test]
+    fn the_setting_is_read_from_the_saved_settings_after_a_restart() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert!(auto_update(dir.path()));
+        let conn = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("db");
+        conn.execute_batch("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+            .expect("table");
+        conn.execute(
+            "INSERT INTO kv VALUES ('draggy_settings', ?1)",
+            [r#"{"autoUpdate":false}"#],
+        )
+        .expect("insert");
+        drop(conn);
+        assert!(!auto_update(dir.path()));
+    }
+
+    #[test]
+    fn with_auto_update_off_the_engine_updates_only_on_request() {
+        assert!(engine_checks(false, true));
+        assert!(!engine_checks(false, false));
+        assert!(engine_checks(true, false));
+        assert!(swaps_engine(true, false));
+        assert!(!swaps_engine(false, false));
+        assert!(swaps_engine(false, true));
+    }
+
+    #[test]
+    fn restart_now_is_remembered_for_one_launch() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert!(!take_engine_swap_request(dir.path()));
+        std::fs::write(dir.path().join(ENGINE_SWAP_FILE), "").expect("write");
+        assert!(take_engine_swap_request(dir.path()));
+        assert!(!take_engine_swap_request(dir.path()));
     }
 
     #[test]

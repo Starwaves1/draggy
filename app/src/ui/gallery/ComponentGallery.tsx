@@ -23,6 +23,7 @@ import { HearthPreview } from "./HearthPreview";
 import { StartupPreview } from "./StartupPreview";
 import { ModelsPreview, SettingsPreview } from "./SettingsPreview";
 import { UpdatesPreview } from "./UpdatesPreview";
+import { TitleBarPreview } from "./TitleBarPreview";
 import { ImagePreview } from "./ImagePreview";
 import BrowserPane from "../../browser/BrowserPane";
 import ExtensionsPanel from "../../extensions/ExtensionsPanel";
@@ -410,6 +411,11 @@ export default function ComponentGallery() {
         <section className="space-y-3" data-gallery="settings">
           <h2 className="text-sm font-semibold text-text-secondary">Settings</h2>
           <SettingsPreview />
+        </section>
+
+        <section className="space-y-3" data-gallery="titlebar">
+          <h2 className="text-sm font-semibold text-text-secondary">Title bar</h2>
+          <TitleBarPreview />
         </section>
 
         <section className="space-y-3" data-gallery="updates">

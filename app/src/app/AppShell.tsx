@@ -61,6 +61,7 @@ import { readLintConfig } from "../agent/lintLoop";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
+import { useUpdateOffer } from "../updates/offer";
 import { MainColumn } from "./MainColumn";
 import { Dock } from "./Dock";
 import {
@@ -248,6 +249,8 @@ export default function AppShell({
     [settings, mode, active],
   );
   const turnModel = mode === "code" ? effectiveSettings.modelName || model : model;
+
+  const updateOffer = useUpdateOffer();
 
   const openSettings = useCallback((tab: SettingsTab) => {
     setSettingsRequest((current) => ({ tab, id: current.id + 1 }));
@@ -1383,7 +1386,7 @@ export default function AppShell({
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
         t={t}
-        projectName={isProject(active) ? workspaceLabel(active, t) : undefined}
+        onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
         diffStats={
