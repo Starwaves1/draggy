@@ -53,7 +53,8 @@
     DetailPrint "$(draggyWslInstalling)"
     ; The installer is 32-bit, and System32 would otherwise lead to SysWOW64, which has no wsl.exe.
     ${DisableX64FSRedirection}
-    ExecShellWait "runas" "${SYSTEM_DIR}\wsl.exe" "$0"
+    ; Hidden: wslc.exe below decides whether it worked, and the console closes with whatever it printed.
+    ExecShellWait "runas" "${SYSTEM_DIR}\wsl.exe" "$0" SW_HIDE
     ${EnableX64FSRedirection}
     ; After the UAC prompt Windows leaves Explorer in front, which would hide the message box below.
     BringToFront
