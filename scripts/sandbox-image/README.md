@@ -45,3 +45,15 @@ Core's Linux backend (`core/crates/tools/src/vm/krun.rs`) boots the image as an 
 The network-on tests also need `DRAGGY_KRUN_PASST`: the [passt](https://passt.top/) binary, which gives the guest the internet without the host's loopback. Install it with `sudo apt install passt` and use `/usr/bin/passt`. A copy unpacked elsewhere does not work on Ubuntu 23.10 and later: its AppArmor profile only covers `/usr/bin/passt`, and without it passt cannot create the namespaces it sandboxes itself in.
 
 The user needs access to `/dev/kvm`.
+
+## Boot it with Virtualization.framework (macOS)
+
+Core's macOS backend (`core/crates/tools/src/vm/vz.rs`) boots the arm64 image as an ext4 root disk on Apple silicon. Its tests in `core/crates/tools/tests/vm_vz.rs` are skipped unless four variables are set:
+
+- `DRAGGY_VZ_LAUNCHER`: `draggy-sandbox` built from `app/sandbox` with `cargo build --release`, then signed ad hoc with the virtualization entitlement: `codesign --force --sign - --entitlements app/sandbox/vz.entitlements app/sandbox/target/release/draggy-sandbox`. Without the entitlement the framework refuses to start a VM.
+- `DRAGGY_VZ_KERNEL` and `DRAGGY_VZ_INITRAMFS`: the arm64 kernel `Image` and `initramfs.cpio.gz` that `scripts/sandbox-vz/build.sh` builds. The initramfs `/init` mounts the root disk and runs the agent, as libkrun's own init does on Linux.
+- `DRAGGY_VZ_ROOT_DISK`: the arm64 image as ext4, made as for libkrun with `mke2fs -d` from a tarball. Homebrew's e2fsprogs cannot do it: it is built without libarchive, so its `mke2fs` (keg-only, not on PATH) refuses tarballs. Use Debian's in a container: `docker run --rm -v "$PWD:/w" -w /w debian:trixie sh -c 'apt-get -qq update && apt-get -qq install -y e2fsprogs zstd libarchive13t64 && zstd -d draggy-sandbox-trixie-*-arm64.tar.zst -o root.tar && mke2fs -t ext4 -d root.tar root.ext4 4G'`. The tests attach it read-only. A writable disk keeps what each run leaves on it for every later VM, so treat it as one project's state; a disk that has been booted writable does not attach read-only again, because no VM unmounts it cleanly.
+
+Each test VM gets 512 MiB, so run them a few at a time on a small Mac: `cargo test -p draggy-tools --test vm_vz -- --test-threads=4`.
+
+With the network on, the guest reaches the internet, the LAN and host services bound to all interfaces. Only services bound to the host's loopback are out of reach.
