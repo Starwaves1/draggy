@@ -1,5 +1,5 @@
-/** The Linux sandbox VM as the renderer sees it: one status shared by the chat notice, the settings page and the
- * agent's tool environment. Other systems answer `none` and nothing here changes how they run commands. */
+/** The Linux and macOS sandbox VM as the renderer sees it: one status shared by the chat notice, the settings page
+ * and the agent's tool environment. Windows answers `none` and nothing here changes how they run commands. */
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
@@ -85,8 +85,8 @@ export function useGitNotice(): SandboxGitNotice | null {
   return notice;
 }
 
-/** Where the model's commands run on Linux: the VM, on this computer after a yes because no VM can start, or on this
- * computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined off Linux. */
+/** Where the model's commands run on Linux and macOS: the VM, on this computer after a yes because no VM can start,
+ * or on this computer without asking in YOLO. The prompt, the notice and the boot all read this. Undefined on Windows. */
 export function commandSandbox(status: SandboxStatus, yolo: boolean): CommandSandbox | undefined {
   if (status.state === "none") return undefined;
   if (yolo) return "host";

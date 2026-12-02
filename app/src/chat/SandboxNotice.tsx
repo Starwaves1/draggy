@@ -9,6 +9,7 @@ const UNAVAILABLE = {
   arch: "sandboxUnavailableArch",
   noKvm: "sandboxUnavailableNoKvm",
   kvmDenied: "sandboxUnavailableKvmDenied",
+  noHypervisor: "sandboxUnavailableNoHypervisor",
   noLauncher: "sandboxUnavailableNoLauncher",
   noLibkrun: "sandboxUnavailableNoLibkrun",
   noZstd: "sandboxUnavailableNoZstd",
@@ -49,7 +50,7 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
   );
 }
 
-/** Linux, when no sandbox VM can run the model's commands: says why, and offers the download when that is all
+/** Linux and macOS, when no sandbox VM can run the model's commands: says why, and offers the download when that is all
  * that is missing. Until then every command asks first, except in YOLO, which asks for none. Also says why a
  * VM that is set up did not boot. */
 export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {

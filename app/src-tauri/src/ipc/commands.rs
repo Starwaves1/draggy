@@ -120,8 +120,8 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     } else {
         flag(options, "sandbox") && !outside
     };
-    // On Linux the sandbox is the project's VM: the project read-write, the network as the user's setting says.
-    #[cfg(target_os = "linux")]
+    // On Linux and macOS the sandbox is the project's VM: project read-write, network as the user's setting says.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if sandboxed {
         if flag(options, "background") {
             return Ok(refused(

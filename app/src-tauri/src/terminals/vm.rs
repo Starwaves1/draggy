@@ -1,13 +1,13 @@
-//! The model's commands in a VM on Linux: one VM per project from core's pool, set up only after the user agrees.
-//! Other systems answer `none` and keep the sandbox they have.
+//! The model's commands in a VM on Linux and macOS: one VM per project from core's pool, set up only after the user
+//! agrees. Windows answers `none` and keeps the sandbox it has.
 
 use std::path::Path;
 
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, Notice};
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod host {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -15,7 +15,11 @@ mod linux {
 
     use draggy_tools::shell::{CommandRequest, run_in_vm};
     use draggy_tools::spawn::CancelToken;
-    use draggy_tools::vm::linux::{Download, LinuxPool, Setup, Status};
+    #[cfg(target_os = "linux")]
+    use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
+    #[cfg(target_os = "macos")]
+    use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
+    use draggy_tools::vm::setup::{Download, Status};
     use serde_json::{Value, json};
 
     /// One command for the project's VM, as `commands:run` hands it over.
@@ -37,7 +41,7 @@ mod linux {
 
     struct Vms {
         setup: Arc<Setup>,
-        pool: Arc<LinuxPool>,
+        pool: Arc<HostPool>,
     }
 
     static VMS: OnceLock<Vms> = OnceLock::new();
@@ -48,12 +52,15 @@ mod linux {
     fn vms(data_dir: &Path, resource_dir: Option<&Path>) -> &'static Vms {
         VMS.get_or_init(|| {
             let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
-            let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
+            let dir = data_dir.join("sandbox").join("vm");
+            #[cfg(target_os = "linux")]
             let setup = Arc::new(Setup::new(
-                data_dir.join("sandbox").join("vm"),
+                dir,
                 launcher,
-                lib_dir,
+                resource_dir.map(|dir| dir.join("sandbox").join("krun")),
             ));
+            #[cfg(target_os = "macos")]
+            let setup = Arc::new(Setup::new(dir, launcher));
             setup.sweep_runs();
             let pool = Arc::clone(&setup).pool();
             pool.watch_idle();
@@ -295,11 +302,11 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a VM can run commands here: `ready`, `missing` with the download size, `unavailable` with the reason, or
-/// `none` off Linux.
+/// `none` on Windows.
 pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    #[cfg(target_os = "linux")]
-    return linux::status(data_dir, resource_dir);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return host::status(data_dir, resource_dir);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (data_dir, resource_dir);
         json!({ "state": "none" })
@@ -308,9 +315,9 @@ pub fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed.
 pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    #[cfg(target_os = "linux")]
-    return linux::install(data_dir, resource_dir).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return host::install(data_dir, resource_dir).await;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (data_dir, resource_dir);
         json!({ "success": false })
@@ -324,24 +331,24 @@ pub async fn prepare(
     root: &Path,
     network: bool,
 ) -> Value {
-    #[cfg(target_os = "linux")]
-    return linux::prepare(data_dir, resource_dir, root, network).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return host::prepare(data_dir, resource_dir, root, network).await;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (data_dir, resource_dir, root, network);
         json!({ "success": false })
     }
 }
 
-#[cfg(target_os = "linux")]
-pub use linux::{VmRun, cancel, run, stop_all};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use host::{VmRun, cancel, run, stop_all};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn cancel(_run_id: &str) -> bool {
     false
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub async fn stop_all() {}
 
 #[cfg(test)]

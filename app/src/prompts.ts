@@ -154,7 +154,7 @@ When done, name the files you changed instead of repeating their contents.`;
 export const COMMANDS_PROMPT = `Execute terminal commands in the project folder with run_command. Run tests, builds, linting, git, or gh; prefer existing project scripts.
 The folder and environment variables a command ends with carry over to the next one. Pass flags that avoid prompts and pagers. A server, watcher or long job goes in the background with background: true, or moves there by itself at the time limit; read it with task_output, wait with task_wait, stop it with task_stop, and answer a prompt it shows with task_input. You are told when a background task ends. The user sees commands and may be asked to approve them. Destructive operations (force push, history rewrite, unprompted file deletion) are forbidden. Verify outcomes before reporting success.`;
 
-/** Where commands run, one note per answer of `commandSandbox`; Windows is the answer off Linux. */
+/** Where commands run, one note per answer of `commandSandbox`; Windows is the answer off Linux and macOS. */
 export const COMMAND_PLACE_PROMPTS = {
   vm: `Commands run in bash in a Debian Linux VM that sees only the project folder, mounted at /mnt/project, so use paths relative to it. Node tools such as npm work there. Background tasks are not available in the VM.`,
   host: `Commands run directly on this computer with the user's own access, so they can reach files outside the project folder, which the file tools cannot.`,
