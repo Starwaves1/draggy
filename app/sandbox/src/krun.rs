@@ -2,6 +2,7 @@
 //! process. libkrun is loaded at run time, so nothing links against it and builds without it still work.
 
 use std::ffi::{c_char, c_int, c_void, CString};
+use std::fs::{File, TryLockError};
 use std::path::Path;
 
 use serde::Deserialize;
@@ -49,6 +50,41 @@ extern "C" {
     fn dlerror() -> *const c_char;
     fn getppid() -> c_int;
     fn _exit(code: c_int) -> !;
+}
+
+/// Exit code when another VM has the root disk open; core reads it as `SandboxError::InUse`.
+pub const IN_USE: i32 = 75;
+
+/// Why the VM did not start.
+#[derive(Debug)]
+pub enum Failure {
+    /// Another process holds the root disk's lock.
+    InUse,
+    Other(String),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+/// Locks the root disk with flock for as long as the returned file is open. The kernel drops the lock when the
+/// process dies, so a killed VM never leaves a stale one. libkrun takes none, and two VMs writing one disk corrupt it.
+pub fn lock_disk(path: &Path, read_only: bool) -> Result<File, Failure> {
+    let file = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let locked = if read_only {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    match locked {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(Failure::InUse),
+        Err(TryLockError::Error(error)) => {
+            Err(format!("locking {}: {error}", path.display()).into())
+        }
+    }
 }
 
 fn last_dl_error() -> String {
@@ -138,9 +174,11 @@ fn die_with(parent: u32) -> Result<(), String> {
 }
 
 /// Configures the VM and enters it. Returns only on an error; the process exits with the guest otherwise.
-pub fn run(spec: &VmSpec) -> Result<(), String> {
+pub fn run(spec: &VmSpec) -> Result<(), Failure> {
     validate(spec)?;
     die_with(spec.parent)?;
+    // Held until the process ends, since krun_start_enter never returns.
+    let _disk = lock_disk(Path::new(&spec.root_disk), spec.root_read_only)?;
     let dir = Path::new(&spec.lib_dir);
     // libkrun dlopens libkrunfw by soname; loading it first by full path makes that find this copy.
     open(&dir.join("libkrunfw.so.5"))?;
@@ -281,7 +319,7 @@ pub fn run(spec: &VmSpec) -> Result<(), String> {
             symbol::<CtxOnly>(lib, "krun_start_enter")?(ctx),
         )?;
     }
-    Err("krun_start_enter returned".into())
+    Err(Failure::Other("krun_start_enter returned".into()))
 }
 
 #[cfg(test)]
@@ -306,6 +344,55 @@ mod tests {
             args,
             env: vec!["PATH=/usr/bin".into()],
         }
+    }
+
+    /// Run in a child process by the test below: holds the lock on `DRAGGY_HOLD_DISK` until killed.
+    #[test]
+    #[ignore]
+    fn hold_disk() {
+        let Some(path) = std::env::var_os("DRAGGY_HOLD_DISK") else {
+            return;
+        };
+        let _disk = lock_disk(Path::new(&path), false).expect("locks");
+        println!("locked");
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_second_lock_on_a_disk_fails_until_its_holder_exits() {
+        use std::io::BufRead;
+        let dir = std::env::temp_dir().join(format!("draggy-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let disk = dir.join("disk.ext4");
+        std::fs::write(&disk, "").expect("writes");
+
+        let first = lock_disk(&disk, false).expect("locks");
+        assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
+        assert!(matches!(lock_disk(&disk, true), Err(Failure::InUse)));
+        drop(first);
+
+        let mut holder = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "krun::tests::hold_disk",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("DRAGGY_HOLD_DISK", &disk)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawns");
+        let stdout = holder.stdout.take().expect("stdout");
+        let locked = std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line == "locked");
+        assert!(locked, "the holder took the lock");
+        assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
+        holder.kill().expect("kills");
+        holder.wait().expect("waits");
+        lock_disk(&disk, false).expect("free once its holder is gone");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

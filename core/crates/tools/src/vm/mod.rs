@@ -123,6 +123,9 @@ pub enum SandboxError {
     /// Only the reason: the app's notice and the CLI's command error already say the VM failed.
     #[error("{0}")]
     Boot(String),
+    /// Another process, such as a second Draggy window or the CLI, runs a VM on the project's disk.
+    #[error("this project's sandbox is open in another Draggy window or draggy command")]
+    InUse,
     #[error("the guest agent is unreachable: {0}")]
     Agent(#[source] io::Error),
     #[error("the guest agent broke the protocol: {0}")]

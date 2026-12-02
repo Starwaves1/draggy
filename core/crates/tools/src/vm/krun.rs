@@ -26,6 +26,8 @@ const AGENT_PORT: u32 = 1100;
 /// The guest's relay connects here, and libkrun carries each connection to the host's proxy socket.
 const PROXY_PORT: u32 = 1101;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
+/// The launcher's exit code when another VM holds the root disk's lock (`IN_USE` in app/sandbox/src/krun.rs).
+const IN_USE_EXIT: i32 = 75;
 /// Enough of the VM's console to explain a failed boot.
 const LOG_TAIL: usize = 4096;
 /// Mounts the agent's share and runs it. It goes on the kernel command line, so it stays one short line.
@@ -131,6 +133,9 @@ impl Sandbox for KrunSandbox {
         let started = Instant::now();
         while started.elapsed() < BOOT_TIMEOUT {
             if let Ok(Some(status)) = vm.child.try_wait() {
+                if status.code() == Some(IN_USE_EXIT) {
+                    return Err(SandboxError::InUse);
+                }
                 // The exit can be seen before the drain has read the launcher's last message.
                 for task in drained {
                     let _ = task.await;
@@ -413,5 +418,28 @@ mod tests {
         };
         let error = KrunSandbox::start(config).await.err().expect("no VM");
         assert!(error.to_string().contains("last words"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_disk_another_vm_holds_is_reported_as_in_use() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let launcher = dir.path().join("launcher");
+        std::fs::write(&launcher, "#!/bin/sh\nexit 75\n").expect("script");
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let config = KrunConfig {
+            vm: VmConfig {
+                project: dir.path().into(),
+                network: false,
+                vcpus: 1,
+                ram_mib: 512,
+            },
+            launcher,
+            lib_dir: PathBuf::new(),
+            root_disk: PathBuf::new(),
+            root_read_only: false,
+        };
+        let error = KrunSandbox::start(config).await.err().expect("no VM");
+        assert!(matches!(error, SandboxError::InUse), "{error}");
     }
 }

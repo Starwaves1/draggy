@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use tokio::sync::OnceCell;
+use tokio::sync::{Mutex as Turn, OnceCell, OwnedMutexGuard};
 
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{CancelToken, CaptureLimits};
@@ -17,9 +17,16 @@ pub const IDLE_STOP: Duration = Duration::from_secs(5 * 60);
 
 struct Slot<B> {
     network: bool,
-    vm: OnceCell<B>,
+    vm: OnceCell<Running<B>>,
     busy: AtomicUsize,
     last_used: Mutex<Instant>,
+}
+
+/// A VM and the project's turn, held from before its boot until after its stop, so a project never has two VMs
+/// on its disk at once.
+struct Running<B> {
+    vm: B,
+    turn: OwnedMutexGuard<()>,
 }
 
 /// Keeps the slot counted as busy while a start or a run holds it, so an idle stop leaves it alone.
@@ -40,6 +47,7 @@ pub struct Pool<B: Sandbox> {
     config: Box<dyn Fn(VmConfig) -> B::Config + Send + Sync>,
     idle: Duration,
     slots: Mutex<HashMap<PathBuf, Arc<Slot<B>>>>,
+    turns: Mutex<HashMap<PathBuf, Arc<Turn<()>>>>,
 }
 
 impl<B> Pool<B>
@@ -56,6 +64,7 @@ where
             config: Box::new(config),
             idle,
             slots: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashMap::new()),
         })
     }
 
@@ -100,10 +109,21 @@ where
         Busy { slot }
     }
 
+    fn turn(&self, project: &Path) -> Arc<Turn<()>> {
+        let mut turns = self
+            .turns
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        turns.entry(project.to_path_buf()).or_default().clone()
+    }
+
+    /// Boots the slot's VM once. A VM the project had before, retired or idle, must have stopped first.
     async fn vm<'a>(&self, busy: &'a Busy<B>, project: &Path) -> Result<&'a B, SandboxError> {
-        busy.slot
+        let running = busy
+            .slot
             .vm
-            .get_or_try_init(|| {
+            .get_or_try_init(|| async {
+                let turn = self.turn(project).lock_owned().await;
                 let config = (self.config)(VmConfig {
                     project: project.to_path_buf(),
                     network: busy.slot.network,
@@ -111,9 +131,11 @@ where
                     ram_mib: RAM_MIB,
                 });
                 tracing::info!(target: "tools.vm", network = busy.slot.network, "vm starting");
-                B::start(config)
+                let vm = B::start(config).await?;
+                Ok(Running { vm, turn })
             })
-            .await
+            .await?;
+        Ok(&running.vm)
     }
 
     /// Starts the project's VM if it is not running, so the first command does not wait for the boot.
@@ -227,8 +249,9 @@ async fn stop_when_free<B: Sandbox>(mut slot: Arc<Slot<B>>) {
     loop {
         match Arc::try_unwrap(slot) {
             Ok(owned) => {
-                if let Some(vm) = owned.vm.into_inner() {
+                if let Some(Running { vm, turn }) = owned.vm.into_inner() {
                     vm.stop().await;
+                    drop(turn);
                 }
                 return;
             }
@@ -250,6 +273,8 @@ mod tests {
         starts: AtomicUsize,
         stops: AtomicUsize,
         networks: Mutex<Vec<bool>>,
+        alive: AtomicUsize,
+        overlapped: std::sync::atomic::AtomicBool,
     }
 
     /// Answers every run at once, or after a cancel when the command is `hang`.
@@ -263,6 +288,9 @@ mod tests {
         async fn start((log, network): Self::Config) -> Result<Self, SandboxError> {
             log.starts.fetch_add(1, Ordering::SeqCst);
             log.networks.lock().expect("log").push(network);
+            if log.alive.fetch_add(1, Ordering::SeqCst) > 0 {
+                log.overlapped.store(true, Ordering::SeqCst);
+            }
             Ok(Self { log })
         }
 
@@ -292,7 +320,10 @@ mod tests {
             })
         }
 
+        /// Slow, as a VM's process takes time to end, so a boot that does not wait for it overlaps.
         async fn stop(self) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            self.log.alive.fetch_sub(1, Ordering::SeqCst);
             self.log.stops.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -418,6 +449,32 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(*log.networks.lock().expect("log"), [false, true]);
         assert_eq!(log.stops.load(Ordering::SeqCst), 1, "the old VM is stopped");
+        assert!(
+            !log.overlapped.load(Ordering::SeqCst),
+            "the new VM booted only after the old one stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_during_an_idle_stop_boots_after_the_stop_ends() {
+        let (pool, log) = pool(Duration::ZERO);
+        let project = Path::new("/p");
+        pool.prepare(project, false).await.expect("starts");
+        let stopping = pool.clone();
+        let idle = tokio::spawn(async move { stopping.stop_idle().await });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        pool.exec(
+            project,
+            false,
+            &run("true"),
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+        idle.await.expect("joins");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
+        assert!(!log.overlapped.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
@@ -450,6 +507,10 @@ mod tests {
             log.stops.load(Ordering::SeqCst),
             1,
             "the dead one is stopped"
+        );
+        assert!(
+            !log.overlapped.load(Ordering::SeqCst),
+            "before the new one booted"
         );
     }
 }
