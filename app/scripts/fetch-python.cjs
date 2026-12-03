@@ -6,8 +6,8 @@ const https = require("https");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
-const VERSION = "3.12.8";
-const SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb";
+const VERSION = "3.12.10";
+const SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3";
 const URL = `https://www.python.org/ftp/python/${VERSION}/python-${VERSION}-embed-amd64.zip`;
 const target = path.join(__dirname, "..", "vendor", "python");
 
