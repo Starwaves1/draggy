@@ -23,6 +23,7 @@ import { formatTokenCount } from "../agent/contextBreakdown";
 import { normalizeMath, sanitizeContent } from "../utils";
 import { continuesBody } from "./continuation";
 import {
+  INLINE_COMPONENTS,
   MARKDOWN_COMPONENTS,
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
@@ -452,9 +453,11 @@ export function AssistantTurn({
               <div className="min-w-0 flex-1 text-[0.875rem] [&_p]:mb-1">
                 {friendlyError ? (
                   <>
-                    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-                      {friendlyError}
-                    </ReactMarkdown>
+                    <p className="mb-1">
+                      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={INLINE_COMPONENTS}>
+                        {friendlyError}
+                      </ReactMarkdown>
+                    </p>
                     {/* The detail carries the help link as markdown, so it is rendered, not printed. */}
                     <div className="text-[0.75rem] text-text-tertiary wrap-anywhere">
                       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>

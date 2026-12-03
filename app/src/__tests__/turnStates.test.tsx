@@ -50,7 +50,7 @@ describe("failed replies", () => {
   it("shows a friendly line per error kind with the raw error muted", () => {
     renderTurn(baseMessage({ failed: true, errorKind: "network", error: "ECONNRESET 42" }));
 
-    expect(screen.getByText(t("errorKindNetwork"))).toBeTruthy();
+    expect(screen.getByText(t("errorKindNetwork")).closest("p")?.className).toBe("mb-1");
     expect(screen.getByText("ECONNRESET 42").closest("div")?.className).toContain("text-text-tertiary");
     expect(screen.getByText("Partial answer")).toBeTruthy();
   });
