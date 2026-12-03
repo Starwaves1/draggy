@@ -55,6 +55,8 @@ The Windows job runs on `windows-latest` in `app/`. It:
 
 Build inputs are the Rust crate in `src-tauri/`, the React app in `src/`, and the `node.exe` sidecar. The installer is per-user (`installMode: currentUser`).
 
+On every system the stage-sidecars script also builds the `draggy` command line program from `core/crates/cli`, with the version from `package.json`. The Windows setup puts it in `bin\draggy.exe` and adds that folder to the user's PATH; the Linux packages install `/usr/bin/draggy`; the macOS app carries it in `Contents/MacOS`.
+
 ## The macOS build
 
 The macOS job runs on `macos-15` in `app/`. `scripts/fetch-sidecars-unix.sh mac` fetches `node`, `ffmpeg` and `ffprobe` for both Intel and Apple silicon and checks them against `scripts/node-pin-macos.json` and `scripts/ffmpeg-pin-macos.json`. The job then runs `npx tauri build --target universal-apple-darwin` with `tauri.release.conf.json` and `tauri.release.unix.conf.json` (the second drops the Windows-only resources). `scripts/stage-sidecars-mac.sh` joins each sidecar into one universal binary with `lipo`, so one app runs on both kinds of Mac. The app needs macOS 14 or newer.
