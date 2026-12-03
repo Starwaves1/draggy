@@ -730,6 +730,7 @@ where
     S::Config: AsRef<VmConfig> + Send,
 {
     type Config = S::Config;
+    const ONE_PER_PROJECT: bool = S::ONE_PER_PROJECT;
 
     async fn start(config: S::Config) -> Result<Self, SandboxError> {
         let project = config.as_ref().project.clone();
