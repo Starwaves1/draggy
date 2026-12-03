@@ -323,6 +323,7 @@ pub struct LinuxVm {
 
 impl Sandbox for LinuxVm {
     type Config = LinuxConfig;
+    const ONE_PER_PROJECT: bool = true;
 
     async fn start(mut config: LinuxConfig) -> Result<Self, SandboxError> {
         let boot = |error: String| SandboxError::Boot(error);

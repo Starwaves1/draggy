@@ -208,8 +208,8 @@ where
         }
     }
 
-    /// Cancels the project's runs and stops its VM. No VM boots for the project until the returned turn drops, so
-    /// its disk can be deleted meanwhile.
+    /// Cancels the project's runs and stops its VM. With one VM per project, none boots for the project until the
+    /// returned turn drops, so its disk can be deleted meanwhile.
     pub async fn stopped(&self, project: &Path) -> Result<OwnedMutexGuard<()>, SandboxError> {
         let slot = lock(&self.slots).remove(project);
         // Polled first, so the turn comes to this call before any run that starts after the stop.
