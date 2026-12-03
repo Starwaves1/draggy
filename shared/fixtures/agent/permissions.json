@@ -1125,6 +1125,46 @@
         "current": "plan"
       },
       "expected": null
+    },
+    {
+      "name": "a grant for a whole tool covers any path",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "write_file",
+        "annotations": {
+          "idempotent": true
+        },
+        "target": "docs/b.md",
+        "grants": [
+          {
+            "tool": "write_file"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The user has already allowed this."
+      }
+    },
+    {
+      "name": "a grant for a whole tool does not cover another tool",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "docs/b.md",
+        "grants": [
+          {
+            "tool": "write_file"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This changes something outside Draggy, so the user is asked first."
+      }
     }
   ]
 }

@@ -718,6 +718,102 @@
         "command": "ls\r"
       },
       "expected": true
+    },
+    {
+      "name": "targets: a first argument is part of what is kept",
+      "input": {
+        "op": "targets",
+        "command": "mkdir foo"
+      },
+      "expected": [
+        "mkdir foo"
+      ]
+    },
+    {
+      "name": "targets: git's global options are skipped",
+      "input": {
+        "op": "targets",
+        "command": "git -C app status --short"
+      },
+      "expected": [
+        "git status"
+      ]
+    },
+    {
+      "name": "targets: sudo is kept whole",
+      "input": {
+        "op": "targets",
+        "command": "sudo apt install curl"
+      },
+      "expected": [
+        "sudo apt install curl"
+      ]
+    },
+    {
+      "name": "targets: sh -c is kept whole",
+      "input": {
+        "op": "targets",
+        "command": "sh -c 'npm test'"
+      },
+      "expected": [
+        "sh -c 'npm test'"
+      ]
+    },
+    {
+      "name": "covered: another argument is another kind",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "mkdir foo"
+        ],
+        "command": "mkdir bar"
+      },
+      "expected": false
+    },
+    {
+      "name": "covered: a kept file argument does not cover a recursive delete",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "rm build/x.o"
+        ],
+        "command": "rm -rf ~"
+      },
+      "expected": false
+    },
+    {
+      "name": "covered: a push covers a push with global options",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "git push"
+        ],
+        "command": "git -C app push --force"
+      },
+      "expected": true
+    },
+    {
+      "name": "covered: a root command covers only its own line",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "sudo apt install curl"
+        ],
+        "command": "sudo apt install nmap"
+      },
+      "expected": false
+    },
+    {
+      "name": "covered: a new folder in a chain is a new kind",
+      "input": {
+        "op": "covered",
+        "allowed": [
+          "cd app",
+          "npm test"
+        ],
+        "command": "cd web && npm test"
+      },
+      "expected": false
     }
   ]
 }

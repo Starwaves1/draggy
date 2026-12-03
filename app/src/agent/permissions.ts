@@ -400,6 +400,19 @@ export function grantsFor(
   return [{ tool, ...(target ? { target } : {}) }];
 }
 
+/** What "Allow for this task" keeps for the rest of the reply: the kind of call. A command keeps what
+ * "always" keeps; a built-in tool reaches only the project, so every call of it is covered. */
+export function taskGrantsFor(
+  tool: string,
+  target: string | null | undefined,
+  annotations: ToolAnnotations = {},
+  shell: string | null = null,
+): Grant[] {
+  // An MCP server can reach the whole computer, so its grant keeps the path or address it named.
+  if (annotations.executes || annotations.serverHints) return grantsFor(tool, target, annotations, shell);
+  return [{ tool }];
+}
+
 /** What the user is being asked about: the path, file or address in the call. */
 const TARGET_KEYS = [
   "path",

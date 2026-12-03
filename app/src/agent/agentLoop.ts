@@ -104,6 +104,7 @@ import {
   deniedByUser,
   refusalFor,
   grantsFor,
+  taskGrantsFor,
   targetFromArgs,
   modeChangeNote,
 } from "./permissions";
@@ -1324,9 +1325,9 @@ async function runTurn(
     if (answer === "no") return deniedByUser(name);
 
     // "once" leaves nothing behind: the next call of the same tool asks again.
-    if (answer === "task" || answer === "workspace") {
-      for (const grant of remembered) grants = addGrant(grants, grant);
-    }
+    // "task" keeps the kind of call for the rest of the reply; "workspace" keeps what the card named.
+    const kept = answer === "workspace" ? remembered : answer === "task" && !typing ? taskGrantsFor(name, target, annotations, shell) : [];
+    for (const grant of kept) grants = addGrant(grants, grant);
     if (answer === "workspace") {
       for (const grant of remembered) host.onGrant?.(grant);
     }

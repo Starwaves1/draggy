@@ -621,3 +621,57 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(child?.subagent?.steps?.find((step) => step.type === "question")).toMatchObject({ reply: "cancelled", isComplete: true });
   });
 });
+
+describe("Allow for this task and children", () => {
+  const written: string[] = [];
+  const write = (path: string): Turn => ({ toolCall: { name: "write_file", arguments: { path } } });
+  const child = (task: string): Turn => ({ toolCall: { name: "run_subagent", arguments: { task, label: "Write", tools: "files", allow_edits: true } } });
+
+  /** Runs one reply in ask mode, answering every card but the parent's run_subagent with "task". */
+  async function reply(turns: Turn[]) {
+    scriptModel(turns);
+    const host = makeHost();
+    const asked: string[] = [];
+    host.host.requestApproval = async (request) => {
+      if (request.tool === "run_subagent") return "once";
+      asked.push(String(request.target));
+      return "task";
+    };
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: { ...ENVIRONMENT, hasFolder: true }, messages: [PARENT_QUESTION], compaction: null, permission: { mode: "ask" }, signal: new AbortController().signal },
+      host.host,
+    );
+    return asked;
+  }
+
+  beforeEach(() => {
+    written.length = 0;
+    registerTools([
+      {
+        name: "write_file",
+        group: "files",
+        description: "Write a file.",
+        parameters: { path: { type: "string", description: "Path." } },
+        required: ["path"],
+        usage: "write_file(path)",
+        annotations: { idempotent: true, idempotentHint: true },
+        run: async (args) => {
+          written.push(String(args.path));
+          return "TOOL RESULT (write_file): written";
+        },
+      },
+    ]);
+  });
+
+  it("reaches a child started later in the same reply", async () => {
+    const asked = await reply([write("src/a.ts"), child("Write b"), write("src/b.ts"), { content: "Wrote b." }, { content: "Done." }]);
+    expect(asked).toEqual(["src/a.ts"]);
+    expect(written).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+
+  it("given inside a child stays with that child", async () => {
+    const asked = await reply([child("Write a"), write("src/a.ts"), { content: "Wrote a." }, write("src/b.ts"), { content: "Done." }]);
+    expect(asked).toEqual(["src/a.ts", "src/b.ts"]);
+    expect(written).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+});

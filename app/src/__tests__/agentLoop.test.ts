@@ -2115,6 +2115,92 @@ describe("asking the user before a tool runs", () => {
   });
 });
 
+describe("Allow for this task through the loop", () => {
+  // Stands in for write_file: the same annotations, and a path that says what the call is about.
+  const fakeWrite: ToolSpec = {
+    name: "write_file",
+    group: "files",
+    description: "Write a file.",
+    parameters: { path: { type: "string", description: "Path." } },
+    required: ["path"],
+    usage: '{"path": "a.ts"} → writes',
+    annotations: { idempotent: true, idempotentHint: true },
+    run: async (args) => {
+      toolCalls.push({ name: "write_file", args });
+      return "TOOL RESULT (write_file): written";
+    },
+  };
+  const write = (path: string) => ({ toolCalls: [{ function: { name: "write_file", arguments: { path } } }] });
+
+  /** One reply that writes each path in turn; every card is answered with the given answer. */
+  function reply(paths: string[], answer: ApprovalAnswer, host = makeHost(), chatId = "chat-1") {
+    installFetch([...paths.map(write), { content: ["Done."] }], ["tools"]);
+    const asked: string[] = [];
+    host.host.requestApproval = async (request) => {
+      asked.push(String(request.target));
+      return answer;
+    };
+    const promise = runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        environment: ENVIRONMENT,
+        messages: [userMessage("write them")],
+        chatId,
+        permission: { mode: "ask", grants: [] },
+        signal: new AbortController().signal,
+      },
+      host.host,
+    );
+    return { promise, asked };
+  }
+
+  beforeEach(() => {
+    registerTool(fakeWrite);
+  });
+
+  it("covers writing other files for the rest of the reply", async () => {
+    const { promise, asked } = reply(["src/a.ts", "src/b.ts", "README.md"], "task");
+    await promise;
+    expect(asked).toEqual(["src/a.ts"]);
+    expect(toolCalls.map((entry) => entry.args.path)).toEqual(["src/a.ts", "src/b.ts", "README.md"]);
+  });
+
+  it("ends with the reply: the next reply, and another chat, ask again", async () => {
+    await reply(["src/a.ts"], "task").promise;
+    const again = reply(["src/b.ts"], "task");
+    await again.promise;
+    const elsewhere = reply(["src/c.ts"], "task", makeHost(), "chat-2");
+    await elsewhere.promise;
+    expect(again.asked).toEqual(["src/b.ts"]);
+    expect(elsewhere.asked).toEqual(["src/c.ts"]);
+  });
+
+  it("is not kept as a lasting permission", async () => {
+    const host = makeHost();
+    const granted: Grant[] = [];
+    host.host.onGrant = (grant) => granted.push(grant);
+    await reply(["src/a.ts", "src/b.ts"], "task", host).promise;
+    expect(granted).toEqual([]);
+  });
+
+  it("still runs the hooks, so a hook that denies the second file blocks it", async () => {
+    const host = makeHost();
+    host.host.runHooks = async (event, _tool, args) =>
+      event === "PreToolUse" && (args as { path?: string }).path === "src/b.ts" ? { action: "deny", message: "blocked by policy" } : { action: "continue" };
+    const { promise, asked } = reply(["src/a.ts", "src/b.ts", "src/c.ts"], "task", host);
+    await promise;
+    expect(asked).toEqual(["src/a.ts"]);
+    expect(toolCalls.map((entry) => entry.args.path)).toEqual(["src/a.ts", "src/c.ts"]);
+  });
+
+  it("asks for each file when allowed only once", async () => {
+    const { promise, asked } = reply(["src/a.ts", "src/b.ts"], "once");
+    await promise;
+    expect(asked).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+});
+
 describe("working to a plan", () => {
   function withPlan(plan: PlanItem[] | null, turns = 1) {
     const call = {
