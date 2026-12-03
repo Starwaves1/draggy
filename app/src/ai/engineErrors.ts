@@ -44,6 +44,7 @@ export const BY_KIND: Record<string, string> = {
   "provider-no-credit": "providerNoCredit",
   "provider-rate-limited": "providerRateLimited",
   "provider-model-not-found": "providerModelNotFound",
+  "provider-tools-unsupported": "providerToolsUnsupported",
   "provider-context-too-long": "providerContextTooLong",
   "provider-refused": "providerRefused",
   "provider-region-unavailable": "providerRegionUnavailable",

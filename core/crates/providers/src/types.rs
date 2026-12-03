@@ -262,6 +262,8 @@ pub enum ErrorKind {
     InvalidKey,
     #[serde(rename = "provider-model-not-found")]
     ModelNotFound,
+    #[serde(rename = "provider-tools-unsupported")]
+    ToolsUnsupported,
     #[serde(rename = "provider-rate-limited")]
     RateLimited,
     #[serde(rename = "provider-unknown-error")]
@@ -274,8 +276,6 @@ pub enum ErrorKind {
     AccountSignedOut,
     #[serde(rename = "account-limit-reached")]
     AccountLimitReached,
-    #[serde(rename = "account-access-denied")]
-    AccountAccessDenied,
 }
 
 impl ErrorKind {

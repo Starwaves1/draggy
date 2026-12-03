@@ -40,6 +40,7 @@ export default function RemoteServers({
   const [url, setUrl] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [signInProblem, setSignInProblem] = useState<string | null>(null);
 
   const api = window.draggy?.mcp;
 
@@ -75,6 +76,7 @@ export default function RemoteServers({
 
   const act = async (id: string, work: () => Promise<unknown>) => {
     setBusy(id);
+    setSignInProblem(null);
     try {
       await work();
       onChanged();
@@ -82,6 +84,14 @@ export default function RemoteServers({
       setBusy(null);
     }
   };
+
+  const signIn = (id: string, label: string) =>
+    act(id, async () => {
+      const answer = await api?.signIn(id);
+      if (answer && !answer.success) {
+        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), answer.error].filter(Boolean).join(" "));
+      }
+    });
 
   if (!api) return null;
 
@@ -116,7 +126,7 @@ export default function RemoteServers({
                   />
                 }
                 menu={[
-                  { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void act(id, () => api.signIn(id)) },
+                  { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void signIn(id, label) },
                   { id: "sign-out", label: t("signOut"), icon: <Icon name="sign-out" size={16} />, onSelect: () => void act(id, () => api.signOut(id)) },
                   { type: "separator", id: "sep" },
                   { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => void act(id, () => api.forget(id)) },
@@ -126,6 +136,12 @@ export default function RemoteServers({
             );
           })}
         </ExtensionList>
+      )}
+
+      {signInProblem && (
+        <p role="alert" className="px-1 text-[0.75rem] text-danger">
+          {signInProblem}
+        </p>
       )}
 
       <Dialog

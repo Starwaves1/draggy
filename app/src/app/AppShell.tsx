@@ -1662,7 +1662,7 @@ export default function AppShell({
           patchFromComposer={patchFromComposer}
           onPermissionMode={
             mode === "code"
-              ? (next) => workspaces.setPermissionMode(active.id, next)
+              ? (next, planReturn) => workspaces.setPermissionMode(active.id, next, planReturn)
               : undefined
           }
           onOpenDiff={handleOpenDiff}
