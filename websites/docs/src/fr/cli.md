@@ -15,11 +15,11 @@ Passez `-` comme demande pour la lire sur l'entrée standard. La clé vient de `
 
 ## Obtenir `draggy`
 
-Les programmes d'installation installent `draggy` avec l'application, et une mise à jour de Draggy le met à jour aussi. `draggy --version` affiche la même version que l'application.
+Les programmes d'installation installent `draggy` avec l'application, et une mise à jour de Draggy le met à jour aussi. `draggy --version` affiche le même numéro de build que l'application, par exemple `draggy build 19`. Une version compilée depuis les sources affiche `draggy dev build`.
 
 > [!PLATFORMS]
 > - Windows: Le programme d'installation place `draggy.exe` dans `%LOCALAPPDATA%\Draggy\bin` et ajoute ce dossier à votre PATH utilisateur. Ouvrez un nouveau terminal, puis lancez `draggy --version`. Si vous désinstallez Draggy, ce dossier est retiré de votre PATH.
-> - macOS: `draggy` se trouve dans l'application, à l'emplacement `/Applications/Draggy.app/Contents/MacOS/draggy`. Pour le lancer simplement avec `draggy`, créez une fois un lien avec `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`. Le lien reste valable après les mises à jour. Si vous supprimez Draggy, supprimez aussi le lien avec `sudo rm /usr/local/bin/draggy`. Si macOS bloque `draggy` la première fois, lancez la commande `xattr` donnée dans [Installation](doc:installation).
+> - macOS: Dans **Paramètres > Général**, choisissez **Installer** à côté de **Outil en ligne de commande**. macOS vous demande votre mot de passe, puis `draggy` fonctionne dans tout nouveau terminal. Cela place dans `/usr/local/bin` un lien vers le programme qui se trouve dans l'application : il reste donc valable après les mises à jour. Déplacez Draggy dans Applications avant de l'installer, et choisissez **Supprimer** au même endroit avant de supprimer Draggy. Vous pouvez aussi créer le lien à la main avec `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`, et le retirer avec `sudo rm /usr/local/bin/draggy`. Si macOS bloque `draggy` la première fois, lancez la commande `xattr` donnée dans [Installation](doc:installation).
 > - Linux: Les paquets .deb et .rpm installent `draggy` dans `/usr/bin` : il fonctionne donc dans n'importe quel terminal. Une AppImage ne peut pas ajouter de programme à votre PATH : installez le .deb ou le .rpm pour utiliser `draggy`.
 
 ## Options

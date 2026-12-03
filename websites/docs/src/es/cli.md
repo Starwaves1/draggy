@@ -15,11 +15,11 @@ Usa `-` como petición para leerla de la entrada estándar. La clave sale de `DR
 
 ## Cómo conseguir `draggy`
 
-Los instaladores ponen `draggy` en tu equipo junto con la aplicación, y al actualizar Draggy se actualiza también. `draggy --version` muestra la misma versión que la aplicación.
+Los instaladores ponen `draggy` en tu equipo junto con la aplicación, y al actualizar Draggy se actualiza también. `draggy --version` muestra el mismo número de compilación que la aplicación, por ejemplo `draggy build 19`. Una compilación hecha desde el código fuente muestra `draggy dev build`.
 
 > [!PLATFORMS]
 > - Windows: El instalador pone `draggy.exe` en `%LOCALAPPDATA%\Draggy\bin` y añade esa carpeta a tu PATH de usuario. Abre una terminal nueva y ejecuta `draggy --version`. Si desinstalas Draggy, la carpeta sale de tu PATH.
-> - macOS: `draggy` está dentro de la aplicación, en `/Applications/Draggy.app/Contents/MacOS/draggy`. Para ejecutarlo escribiendo solo `draggy`, crea un enlace una vez con `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`. El enlace sigue funcionando después de las actualizaciones. Si eliminas Draggy, borra también el enlace con `sudo rm /usr/local/bin/draggy`. Si macOS bloquea `draggy` la primera vez, ejecuta el comando `xattr` de [Instalación](doc:installation).
+> - macOS: En **Ajustes > General**, elige **Instalar** junto a **Herramienta de línea de comandos**. macOS te pide la contraseña y después `draggy` funciona en cualquier terminal nueva. Esto pone en `/usr/local/bin` un enlace al programa que está dentro de la aplicación, así que sigue funcionando después de las actualizaciones. Mueve Draggy a Aplicaciones antes de instalarlo, y elige **Quitar** en el mismo sitio antes de borrar Draggy. También puedes crear el enlace a mano con `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy` y quitarlo con `sudo rm /usr/local/bin/draggy`. Si macOS bloquea `draggy` la primera vez, ejecuta el comando `xattr` de [Instalación](doc:installation).
 > - Linux: Los paquetes .deb y .rpm instalan `draggy` en `/usr/bin`, así que funciona en cualquier terminal. La AppImage no puede añadir programas a tu PATH: instala el .deb o el .rpm para usar `draggy`.
 
 ## Opciones

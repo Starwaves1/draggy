@@ -15,11 +15,11 @@ Use `-` as the prompt to read it from stdin. The key comes from `DRAGGY_API_KEY`
 
 ## Getting `draggy`
 
-The installers put `draggy` on your computer with the app, and updating Draggy updates it too. `draggy --version` prints the same version as the app.
+The installers put `draggy` on your computer with the app, and updating Draggy updates it too. `draggy --version` prints the same build number as the app, for example `draggy build 19`. A build from source prints `draggy dev build`.
 
 > [!PLATFORMS]
 > - Windows: The installer puts `draggy.exe` in `%LOCALAPPDATA%\Draggy\bin` and adds that folder to your user PATH. Open a new terminal, then run `draggy --version`. Uninstalling Draggy takes the folder off your PATH again.
-> - macOS: `draggy` is inside the app, at `/Applications/Draggy.app/Contents/MacOS/draggy`. To run it as `draggy`, link it once with `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`. The link keeps working after updates. If you remove Draggy, remove the link too with `sudo rm /usr/local/bin/draggy`. If macOS blocks `draggy` the first time, run the `xattr` command from [Installation](doc:installation).
+> - macOS: In **Settings > General**, select **Install** next to **Command line tool**. macOS asks for your password, then `draggy` works in any new terminal. This puts a link to the program inside the app in `/usr/local/bin`, so it keeps working after updates. Move Draggy to Applications before you install it, and select **Remove** there before you delete Draggy. The link can also be made by hand: `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`, and removed with `sudo rm /usr/local/bin/draggy`. If macOS blocks `draggy` the first time, run the `xattr` command from [Installation](doc:installation).
 > - Linux: The .deb and .rpm install `draggy` in `/usr/bin`, so it works in any terminal. The AppImage cannot add programs to your PATH: install the .deb or .rpm to use `draggy`.
 
 ## Flags

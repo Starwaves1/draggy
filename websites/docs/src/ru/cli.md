@@ -15,11 +15,11 @@ draggy run -p custom --base-url http://127.0.0.1:8080/v1 -m my-model --output st
 
 ## Как получить `draggy`
 
-Установщики ставят `draggy` вместе с приложением, и при обновлении Draggy он обновляется тоже. `draggy --version` выводит ту же версию, что и приложение.
+Установщики ставят `draggy` вместе с приложением, и при обновлении Draggy он обновляется тоже. `draggy --version` выводит тот же номер сборки, что и приложение, например `draggy build 19`. Сборка из исходного кода выводит `draggy dev build`.
 
 > [!PLATFORMS]
 > - Windows: Установщик кладёт `draggy.exe` в `%LOCALAPPDATA%\Draggy\bin` и добавляет эту папку в ваш пользовательский PATH. Откройте новый терминал и выполните `draggy --version`. Если вы удалите Draggy, эта папка исчезнет из PATH.
-> - macOS: `draggy` находится внутри приложения: `/Applications/Draggy.app/Contents/MacOS/draggy`. Чтобы запускать его просто как `draggy`, один раз создайте ссылку: `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`. После обновлений ссылка продолжает работать. Если вы удалите Draggy, удалите и ссылку: `sudo rm /usr/local/bin/draggy`. Если macOS заблокирует `draggy` при первом запуске, выполните команду `xattr` со страницы [Установка](doc:installation).
+> - macOS: В разделе **Настройки > Основные** нажмите **Установить** рядом с пунктом **Инструмент командной строки**. macOS спросит ваш пароль, после чего `draggy` работает в любом новом терминале. В `/usr/local/bin` появляется ссылка на программу внутри приложения, поэтому после обновлений она продолжает работать. Перед установкой переместите Draggy в «Программы», а перед удалением Draggy нажмите там же **Удалить**. Ссылку можно создать и вручную: `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/Draggy.app/Contents/MacOS/draggy /usr/local/bin/draggy`, а удалить командой `sudo rm /usr/local/bin/draggy`. Если macOS заблокирует `draggy` при первом запуске, выполните команду `xattr` со страницы [Установка](doc:installation).
 > - Linux: Пакеты .deb и .rpm устанавливают `draggy` в `/usr/bin`, поэтому он работает в любом терминале. AppImage не может добавлять программы в PATH: чтобы пользоваться `draggy`, установите .deb или .rpm.
 
 ## Флаги

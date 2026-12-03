@@ -4,6 +4,8 @@
 pub mod browser;
 pub mod chat_gateway;
 pub mod child_job;
+#[cfg(unix)]
+pub mod cli_link;
 pub mod cli_path;
 pub mod draggy_scheme;
 pub mod engines;
