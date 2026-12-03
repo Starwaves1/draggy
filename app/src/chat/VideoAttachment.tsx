@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { draggyUrl } from "../appUrl";
 import { Icon, IconButton } from "../ui";
 import { MediaTile } from "../ui/ImagePreview";
@@ -53,6 +53,10 @@ async function readStoredVideo(url: string): Promise<Blob | null> {
   return new Blob(parts, { type });
 }
 
+/** How long a play may go without a first frame. With no decoder for the codec, as for VP9 in a macOS VM, WebKit
+ * loads the metadata and accepts play, then neither paints nor fires an error. */
+const FIRST_FRAME_MS = 4000;
+
 /** Where a <video> plays a stored video. WebKitGTK's player reads no app scheme, so when draggy:// fails a blob: copy is tried. */
 function useVideoSource(hash: string) {
   const address = draggyUrl(`video/${hash}`);
@@ -71,6 +75,15 @@ function useVideoSource(hash: string) {
     },
     [src, address],
   );
+  const watch = useRef(0);
+  useEffect(() => () => window.clearTimeout(watch.current), []);
+  const onPlay = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const element = event.currentTarget;
+    window.clearTimeout(watch.current);
+    watch.current = window.setTimeout(() => {
+      if (live.current && !element.paused && element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) setFailed(true);
+    }, FIRST_FRAME_MS);
+  };
   const onError = () => {
     if (src !== address) return setFailed(true);
     readStoredVideo(address)
@@ -81,7 +94,7 @@ function useVideoSource(hash: string) {
         else setFailed(true);
       });
   };
-  return { src, failed, onError };
+  return { src, failed, onError, onPlay };
 }
 
 function Thumb({ poster, className }: { poster: string | null; className: string }) {
@@ -175,7 +188,10 @@ export function VideoTile({
               muted
               playsInline
               preload="metadata"
-              onPlay={() => setPlaying(true)}
+              onPlay={(event) => {
+                setPlaying(true);
+                source.onPlay(event);
+              }}
               onPause={() => setPlaying(false)}
               onError={source.onError}
               className="block w-full h-full object-cover"

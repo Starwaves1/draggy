@@ -118,6 +118,43 @@ describe("the video tile", () => {
     expect(screen.getByRole("button", { name: "Play clip.mp4" })).toBeTruthy();
   });
 
+  describe("when play is accepted but no frame comes", () => {
+    /** WebKit with no decoder for the codec, as for VP9 in a macOS VM: metadata loads, play() resolves, no frame, no error. */
+    const acceptPlay = () =>
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+        Object.defineProperty(this, "paused", { value: false, configurable: true });
+        this.dispatchEvent(new Event("play"));
+        return Promise.resolve();
+      });
+    const haveReached = (readyState: number) => Object.defineProperty(video(), "readyState", { value: readyState, configurable: true });
+
+    afterEach(() => vi.useRealTimers());
+
+    it("gives up on the clip and shows its name and the film icon", () => {
+      vi.useFakeTimers();
+      acceptPlay();
+      renderTile();
+      haveReached(HTMLMediaElement.HAVE_METADATA);
+      fireEvent.click(screen.getByRole("button", { name: "Play clip.mp4" }));
+      expect(screen.getByRole("button", { name: "Pause clip.mp4" })).toBeTruthy();
+
+      act(() => vi.advanceTimersByTime(4000));
+      expect(screen.getByRole("img", { name: "Video attached: clip.mp4" }).textContent).toContain("clip.mp4");
+      expect(screen.getByTestId("video-tile").querySelector("video")).toBeNull();
+    });
+
+    it("keeps playing a clip whose first frame arrived", () => {
+      vi.useFakeTimers();
+      acceptPlay();
+      renderTile();
+      fireEvent.click(screen.getByRole("button", { name: "Play clip.mp4" }));
+      haveReached(HTMLMediaElement.HAVE_CURRENT_DATA);
+
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(screen.getByRole("button", { name: "Pause clip.mp4" })).toBeTruthy();
+    });
+  });
+
   /** The draggy:// host as WebKitGTK's page sees it: ranges of at most `chunk` bytes of a `size`-byte video. */
   const serveStored = (size: number, chunk = size) =>
     vi.stubGlobal(
