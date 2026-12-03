@@ -30,6 +30,15 @@ fn same_dir(entry: &str, dir: &str) -> bool {
     entry.trim_end_matches('\\').to_lowercase() == dir.trim_end_matches('\\').to_lowercase()
 }
 
+/// `dir` when it can be one PATH entry. A `;` in a folder name would split it into entries that name nothing.
+#[cfg(any(windows, test))]
+fn one_entry(dir: &str) -> Result<&str, String> {
+    if dir.contains(';') {
+        return Err("The install folder's name has a semicolon.".into());
+    }
+    Ok(dir)
+}
+
 /// The installer's step, run instead of the app, or None to start the app.
 #[cfg(windows)]
 pub fn from_args() -> Option<std::process::ExitCode> {
@@ -45,6 +54,7 @@ pub fn from_args() -> Option<std::process::ExitCode> {
             let dir = dir
                 .to_str()
                 .ok_or("The install folder's name is not valid Unicode.")?;
+            let dir = one_entry(dir)?;
             registry::edit("Environment", "Path", dir, add)
         });
     Some(match result {
@@ -233,6 +243,12 @@ mod tests {
             without_dir(&format!(r"{DIR};C:\a;{DIR}\"), DIR).as_deref(),
             Some(r"C:\a")
         );
+    }
+
+    #[test]
+    fn refuses_a_folder_with_a_semicolon() {
+        assert_eq!(one_entry(DIR), Ok(DIR));
+        assert!(one_entry(r"D:\apps;tools\Draggy\bin").is_err());
     }
 
     #[test]
