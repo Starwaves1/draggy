@@ -23,6 +23,15 @@ Phosphor icons in src/ui/icons come from @phosphor-icons/core (MIT).
 Copyright (c) 2023 Phosphor Icons.
 Their licenses are listed in src/ui/fonts/LICENSE and src/ui/icons/LICENSE.
 
+Node.js ships as the node sidecar that runs MCP servers and JavaScript, under
+the MIT license (https://github.com/nodejs/node/blob/main/LICENSE). On Linux
+and macOS npm ships beside it, under the Artistic License 2.0.
+
+On Linux, libkrun (Apache-2.0) and libkrunfw (LGPL-2.1-only) ship in the
+sandbox folder as separate shared libraries; libkrunfw carries a Linux kernel
+under GPL-2.0. Their complete source is published with each sandbox-krun
+release of Draggy.
+
 Full license texts for every dependency the app ships are in
 THIRD-PARTY-LICENSES-main.txt (main process) and
 THIRD-PARTY-LICENSES-renderer.txt (renderer bundle), both in the app's

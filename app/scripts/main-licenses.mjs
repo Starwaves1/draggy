@@ -31,6 +31,18 @@ const handListed = [
     url: "https://ffmpeg.org/legal.html",
     note: "Ships as the ffmpeg/ffprobe sidecars (ffmpeg.exe and ffprobe.exe)",
   },
+  {
+    name: "Node.js",
+    license: "MIT",
+    url: "https://github.com/nodejs/node/blob/main/LICENSE",
+    note: "Ships as the node sidecar that runs MCP servers and JavaScript",
+  },
+  {
+    name: "npm",
+    license: "Artistic-2.0",
+    url: "https://github.com/npm/cli",
+    note: "Ships beside node on Linux and macOS",
+  },
 ];
 const extraBlocks = handListed.map(({ name, license, url, note }) =>
   [name, `License: ${license}`, `Source: ${url}`, `Note: ${note}`].join("\n"),
