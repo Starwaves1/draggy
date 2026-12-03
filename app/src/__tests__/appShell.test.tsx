@@ -310,3 +310,121 @@ describe("the chat and code switch", () => {
     expect(localStorage.getItem("draggy_mode")).toBe("chat");
   });
 });
+
+describe("the chat a window opens on", () => {
+  let api: FakeApi;
+  let saved: { id: string; messages: unknown[] }[];
+
+  const chatOf = (id: string, workspaceId: string, text: string, updatedAt: number) => ({
+    id,
+    workspaceId,
+    title: `Title ${id}`,
+    messages: [{ id: `${id}-m`, role: "user", content: text }],
+    updatedAt,
+    isGenerating: false,
+  });
+
+  /** A database that already holds these chats and records every write. */
+  function withChats(...chats: ReturnType<typeof chatOf>[]) {
+    const db = (window.draggy as unknown as { db: Record<string, unknown> }).db;
+    db.loadChats = async () => ({ success: true, chats });
+    db.saveChat = async (chat: { id: string; messages: unknown[] }) => {
+      saved.push(chat);
+      return { success: true };
+    };
+  }
+
+  /** Quits and launches again on the same storage, and waits for the saved chats to be listed. */
+  async function relaunch() {
+    cleanup();
+    render(<App />);
+    await screen.findAllByText(/^Title /);
+  }
+
+  async function pressNew() {
+    await act(async () => fireEvent.keyDown(window, { key: "n", ctrlKey: true }));
+  }
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+    saved = [];
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("reopens the last chat when no new session followed it", async () => {
+    withChats(chatOf("old", "default", "words from before", 2));
+    render(<App />);
+    expect(await screen.findByText("words from before")).toBeTruthy();
+
+    await relaunch();
+    expect(await screen.findByText("words from before")).toBeTruthy();
+  });
+
+  it("reopens a new session left empty, and stores no empty chat", async () => {
+    withChats(chatOf("old", "default", "words from before", 2));
+    render(<App />);
+    await screen.findByText("words from before");
+    await pressNew();
+    expect(screen.queryByText("words from before")).toBeNull();
+
+    await relaunch();
+    await relaunch();
+    expect(screen.queryByText("words from before")).toBeNull();
+    expect(screen.getAllByText("Title old")).toHaveLength(1);
+    expect(saved).toEqual([]);
+  });
+
+  it("keeps the unsent draft of the new session", async () => {
+    withChats(chatOf("old", "default", "words from before", 2));
+    render(<App />);
+    await screen.findByText("words from before");
+    await pressNew();
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    await act(async () => fireEvent.change(composer, { target: { value: "half a thought" } }));
+
+    await relaunch();
+    expect(screen.queryByText("words from before")).toBeNull();
+    expect((document.querySelector("form textarea") as HTMLTextAreaElement).value).toBe("half a thought");
+  });
+
+  it("goes back to the last chat once another one is opened after the new session", async () => {
+    withChats(chatOf("old", "default", "words from before", 2));
+    render(<App />);
+    await screen.findByText("words from before");
+    await pressNew();
+    await act(async () => screen.getAllByText("Title old")[0].click());
+    expect(await screen.findByText("words from before")).toBeTruthy();
+
+    await relaunch();
+    expect(await screen.findByText("words from before")).toBeTruthy();
+  });
+
+  it("reopens a new session in a project, in that project", async () => {
+    const chats = { id: "default", name: "", kind: "chat", rootPath: null, permissionMode: "auto", settings: {}, grants: [], createdAt: 0, updatedAt: 0 };
+    const weather = { ...chats, id: "weather", name: "weather-cli", kind: "project", rootPath: "C:\\projects\\weather-cli" };
+    api.workspaces = [chats, weather];
+    localStorage.setItem("draggy_mode", "code");
+    localStorage.setItem("draggy_workspace", "weather");
+    withChats(chatOf("plain", "default", "a plain chat", 3), chatOf("work", "weather", "project work", 2));
+    render(<App />);
+    await screen.findByText("project work");
+    await pressNew();
+
+    await relaunch();
+    expect(screen.getByRole("radio", { name: "Code" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByText("project work")).toBeNull();
+    expect(screen.queryByText("a plain chat")).toBeNull();
+
+    // Leaving for Chat lands on its last chat, and that is what the next launch shows.
+    await act(async () => screen.getByRole("radio", { name: "Chat" }).click());
+    expect(await screen.findByText("a plain chat")).toBeTruthy();
+    await relaunch();
+    expect(await screen.findByText("a plain chat")).toBeTruthy();
+  });
+});

@@ -125,6 +125,9 @@ interface AppShellProps {
 }
 
 /* Primary desktop window coordinator managing sessions, runtime bridges and dock layouts. */
+/** Set while the window shows a chat with nothing sent yet, so the next launch opens one again. */
+const NEW_SESSION_KEY = "draggy_new_session";
+
 export default function AppShell({
   model,
   settings,
@@ -139,7 +142,9 @@ export default function AppShell({
   const t = useTranslator(settings.language);
   setUiLanguage(settings.language);
 
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(() =>
+    localStorage.getItem(NEW_SESSION_KEY) === "true" ? generateId() : null,
+  );
   /** Why the last typed agent command was not sent. Cleared by the next send. */
   const [agentErrors, setAgentErrors] = useState<string[]>([]);
   const [openedAt] = useState(() => Date.now());
@@ -851,6 +856,12 @@ export default function AppShell({
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
   if (openChatId !== currentChatId) setOpenChatId(currentChatId);
+
+  // A new session has no row until its first message, so the next launch learns of it here.
+  const unsaved = !currentSession;
+  useEffect(() => {
+    if (viewMode === "chat" && store.hydrated) writeLocalStorage(NEW_SESSION_KEY, String(unsaved));
+  }, [viewMode, store.hydrated, unsaved]);
 
   useChatGeneration({
     ready: store.hydrated && viewMode === "chat",
