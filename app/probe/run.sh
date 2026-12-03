@@ -7,6 +7,9 @@ echo "== session: $(launchctl managername 2>/dev/null) console=$(stat -f %Su /de
 xcrun swiftc -O -o /tmp/draggy-video-probe probe.swift 2>&1 | tail -20
 /tmp/draggy-video-probe "$PWD" 2>/tmp/draggy-video-probe.req
 echo "== probe exit $?"
+echo "== pass 2: VP9 decoder features off"
+/tmp/draggy-video-probe "$PWD" novp9 2>>/tmp/draggy-video-probe.req
+echo "== probe exit $?"
 sort /tmp/draggy-video-probe.req | uniq -c | head -60
 rm -f /tmp/draggy-video-probe /tmp/draggy-video-probe.req
 exit 1
