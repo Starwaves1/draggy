@@ -24,11 +24,11 @@ struct Slot<B> {
     last_used: Mutex<Instant>,
 }
 
-/// A VM and the project's turn, held from before its boot until after its stop, so a project never has two VMs
-/// on its disk at once.
+/// A VM and, for a backend with one VM per project, the project's turn, held from before its boot until after its
+/// stop, so a project never has two VMs on its disk at once.
 struct Running<B> {
     vm: B,
-    turn: OwnedMutexGuard<()>,
+    turn: Option<OwnedMutexGuard<()>>,
 }
 
 /// Keeps the slot counted as busy while a start or a run holds it, so an idle stop leaves it alone.
@@ -121,15 +121,23 @@ where
         turns.entry(project.to_path_buf()).or_default().clone()
     }
 
-    /// Boots the slot's VM once. A VM the project had before, retired or idle, must have stopped first.
+    /// Boots the slot's VM once. With one VM per project, the one the project had before, retired or idle, must have
+    /// stopped first.
     async fn vm<'a>(&self, busy: &'a Busy<B>, project: &Path) -> Result<&'a B, SandboxError> {
         let running = busy
             .slot
             .vm
             .get_or_try_init(|| async {
-                let turn = tokio::time::timeout(self.stop_wait, self.turn(project).lock_owned())
-                    .await
-                    .map_err(|_| self.not_stopped())?;
+                let turn = if B::ONE_PER_PROJECT {
+                    let turn = self.turn(project).lock_owned();
+                    Some(
+                        tokio::time::timeout(self.stop_wait, turn)
+                            .await
+                            .map_err(|_| self.not_stopped())?,
+                    )
+                } else {
+                    None
+                };
                 let config = (self.config)(VmConfig {
                     project: project.to_path_buf(),
                     network: busy.slot.network,
@@ -299,6 +307,7 @@ mod tests {
 
     impl Sandbox for Fake {
         type Config = (Arc<Log>, bool);
+        const ONE_PER_PROJECT: bool = true;
 
         async fn start((log, network): Self::Config) -> Result<Self, SandboxError> {
             log.starts.fetch_add(1, Ordering::SeqCst);
@@ -343,6 +352,30 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             self.log.alive.fetch_sub(1, Ordering::SeqCst);
             self.log.stops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The same backend for one whose VMs share no disk, such as a WSL container.
+    struct Apart(Fake);
+
+    impl Sandbox for Apart {
+        type Config = (Arc<Log>, bool);
+
+        async fn start(config: Self::Config) -> Result<Self, SandboxError> {
+            Fake::start(config).await.map(Apart)
+        }
+
+        async fn exec(
+            &self,
+            request: &ExecRequest,
+            cancel: &CancelToken,
+            limits: CaptureLimits,
+        ) -> Result<ExecOutput, SandboxError> {
+            self.0.exec(request, cancel, limits).await
+        }
+
+        async fn stop(self) {
+            self.0.stop().await;
         }
     }
 
@@ -547,6 +580,23 @@ mod tests {
             1,
             "no second VM on its disk"
         );
+    }
+
+    #[tokio::test]
+    async fn a_backend_whose_vms_share_no_disk_boots_without_waiting() {
+        let log = Arc::new(Log::default());
+        let config_log = log.clone();
+        let pool: Arc<Pool<Apart>> = Pool::new(IDLE_STOP, move |vm: VmConfig| {
+            (config_log.clone(), vm.network)
+        });
+        let project = Path::new("/p");
+        pool.prepare(project, false).await.expect("starts");
+        log.stuck.store(true, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(2), pool.prepare(project, true))
+            .await
+            .expect("does not wait for the old VM")
+            .expect("starts");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

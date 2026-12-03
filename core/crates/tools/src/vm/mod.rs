@@ -140,6 +140,9 @@ pub enum SandboxError {
 pub trait Sandbox: Sized {
     type Config;
 
+    /// A project's next VM boots only once its previous one stopped, for a backend whose VMs would share a disk.
+    const ONE_PER_PROJECT: bool = false;
+
     fn start(config: Self::Config) -> impl Future<Output = Result<Self, SandboxError>> + Send;
 
     /// Cancel kills the run's process group in the guest. A process that left the group with setsid lives on
