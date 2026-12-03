@@ -527,7 +527,10 @@ mod tests {
         pool.prepare(project, false).await.expect("starts");
         log.stuck.store(true, Ordering::SeqCst);
         let started = Instant::now();
-        let error = pool.prepare(project, true).await.expect_err("gives up");
+        let error = tokio::time::timeout(Duration::from_secs(5), pool.prepare(project, true))
+            .await
+            .expect("the wait has a limit")
+            .expect_err("gives up");
         let waited = started.elapsed();
         assert!(
             waited >= Duration::from_millis(300) && waited < Duration::from_secs(3),
