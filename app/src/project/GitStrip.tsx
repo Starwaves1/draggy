@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { failureText } from "../ai/engineErrors";
 import { Icon } from "../ui/icons/Icon";
 import UnifiedDiff from "../chat/UnifiedDiff";
 import { logRendererError } from "../logger";
@@ -42,7 +43,7 @@ export default function GitStrip({ status, workspaceId, root, t, onOpenFile }: G
       );
       setDiff({
         path: change.path,
-        text: result?.success ? result.diff || "" : result?.error || "",
+        text: result?.success ? result.diff || "" : result?.error ? failureText("project/GitStrip.tsx#diff-error", result.error) : "",
       });
     } catch (error) {
       logRendererError("project", "diff load failed", error);

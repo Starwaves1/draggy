@@ -17,6 +17,7 @@ const HAND_WRITTEN: &[&str] = &[
     "KeystoreError",
     "KeyError",
     "CdpError",
+    "ProviderError",
 ];
 
 /// The registry's keys, from both of its maps: `errors` and `todo`.
@@ -161,6 +162,25 @@ fn every_error_the_rust_code_raises_has_a_registry_line() {
         missing.is_empty(),
         "add these to shared/errors/registry.json:\n{}",
         missing.join("\n")
+    );
+}
+
+/// An error type with its own `Display` is invisible to the `#[error]` scan, so it must be in `HAND_WRITTEN`.
+/// Free-form `format!` failures are not covered: finding which of those reach a person needs a reading of the code.
+#[test]
+fn every_hand_written_error_display_is_listed() {
+    let unlisted: BTreeSet<String> = sources()
+        .iter()
+        .flat_map(|(_, code)| {
+            code.match_indices("Display for ")
+                .map(|(at, _)| ident(&code[at + 12..]))
+        })
+        .filter(|name| name.ends_with("Error") && !HAND_WRITTEN.contains(name))
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "add these to HAND_WRITTEN in error_registry.rs: {unlisted:?}"
     );
 }
 

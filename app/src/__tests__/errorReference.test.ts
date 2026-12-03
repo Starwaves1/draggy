@@ -39,6 +39,22 @@ const FOREIGN = [
 const FOREIGN_TEMPLATE = /\$\{\s*\w+(\??\.\w+)*\.(error|message)\s*\}/;
 const WRAPPED = /\b(failureText|engineFailure|imageFailure)\(/;
 
+/** Each `setX(` call that spans lines, as one line, so a multi-line display site is checked like a one-line one. */
+function multiLineSetters(file: string) {
+  const text = read(file);
+  return [...text.matchAll(/\bset[A-Z]\w*\(/g)].flatMap((match) => {
+    let depth = 0;
+    let end = match.index + match[0].length - 1;
+    for (; end < text.length; end++) {
+      if (text[end] === "(") depth++;
+      else if (text[end] === ")" && --depth === 0) break;
+    }
+    const call = text.slice(match.index, end + 1);
+    if (!call.includes("\n")) return [];
+    return [{ line: call.replace(/\s+/g, " "), at: `${file}:${text.slice(0, match.index).split("\n").length}` }];
+  });
+}
+
 /** The `show:` sites the code names, from each `failureText("<site>", ...)` call. */
 const sites = sources.flatMap((file) => [...read(file).matchAll(/(?<!function )\bfailureText\(\s*("([^"]+)")?/g)].map((m) => ({ file, site: m[2] })));
 
@@ -76,7 +92,11 @@ describe("the error registry", () => {
         .filter(({ line }) => !WRAPPED.test(line))
         .map(({ line, at }) => `${at}: ${line.trim()}`),
     );
-    expect(bare).toEqual([]);
+    const spread = sources
+      .flatMap(multiLineSetters)
+      .filter(({ line }) => FOREIGN[0].test(line) && !WRAPPED.test(line))
+      .map(({ line, at }) => `${at}: ${line}`);
+    expect([...bare, ...spread]).toEqual([]);
     expect(sites.filter(({ site }) => !site).map(({ file }) => `${file}: failureText needs its site as a string literal`)).toEqual([]);
     expect(unlisted(sites.map(({ site }) => `show:${site}`))).toEqual([]);
   });

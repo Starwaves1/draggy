@@ -101,7 +101,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
       setFailed(
         outcome.success
           ? { kind: "apply", error: t("rewindBusy"), restored: files.map((file) => file.path) }
-          : { kind: "apply", error: outcome.busy ? t("rewindBusy") : outcome.error, restored: outcome.restored },
+          : { kind: "apply", error: outcome.busy ? t("rewindBusy") : outcome.error && failureText("chat/RewindDialog.tsx#apply-error", outcome.error), restored: outcome.restored },
       );
     } catch (error: unknown) {
       logSwallow("chat", error, "the rewind stops before touching files and says the check failed");

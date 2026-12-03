@@ -131,8 +131,8 @@ const PLANNED = new Set([
   "routine-failed", "telegram-pairing-failed", "terminal-unavailable", "git-command-failed", "rewind-failed",
   "library-indexing-failed", "api-server-refused",
 ]);
-// Errors still waiting for their entry. Only goes down: lower it as entries land.
-const TODO_CEILING = 210;
+// Errors still waiting for their entry, exactly. Lower it as entries land; raise it only in a commit that adds an error.
+const TODO_CEILING = 211;
 
 test("the error registry and the error reference agree", (t) => {
   const file = join(docs, "..", "..", "shared", "errors", "registry.json");
@@ -153,7 +153,11 @@ test("the error registry and the error reference agree", (t) => {
     assert.ok(!errorIds("en").includes(slug), `error#${slug} is written: move ${key} from todo to errors`);
   }
   const waiting = Object.keys(registry.todo).length;
-  assert.ok(waiting <= TODO_CEILING, `${waiting} errors wait for an entry, more than the ${TODO_CEILING} allowed`);
+  assert.equal(
+    waiting,
+    TODO_CEILING,
+    `${waiting} errors wait for an entry, not ${TODO_CEILING}. TODO_CEILING may only go down; it goes up only in the same commit that adds a new error, so a reviewer sees it`,
+  );
 });
 
 test("no heading text is escaped twice in the contents or its labels", () => {
