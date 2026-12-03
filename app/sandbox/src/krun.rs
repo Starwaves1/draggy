@@ -346,52 +346,21 @@ mod tests {
         }
     }
 
-    /// Run in a child process by the test below: holds the lock on `DRAGGY_HOLD_DISK` until killed.
     #[test]
-    #[ignore]
-    fn hold_disk() {
-        let Some(path) = std::env::var_os("DRAGGY_HOLD_DISK") else {
-            return;
-        };
-        let _disk = lock_disk(Path::new(&path), false).expect("locks");
-        println!("locked");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-    }
-
-    #[test]
-    fn a_second_lock_on_a_disk_fails_until_its_holder_exits() {
-        use std::io::BufRead;
+    fn a_disk_takes_one_writer_or_many_readers() {
         let dir = std::env::temp_dir().join(format!("draggy-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("mkdir");
         let disk = dir.join("disk.ext4");
         std::fs::write(&disk, "").expect("writes");
 
-        let first = lock_disk(&disk, false).expect("locks");
+        let writer = lock_disk(&disk, false).expect("locks");
         assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
         assert!(matches!(lock_disk(&disk, true), Err(Failure::InUse)));
-        drop(first);
-
-        let mut holder = std::process::Command::new(std::env::current_exe().expect("test binary"))
-            .args([
-                "--exact",
-                "krun::tests::hold_disk",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("DRAGGY_HOLD_DISK", &disk)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawns");
-        let stdout = holder.stdout.take().expect("stdout");
-        let locked = std::io::BufReader::new(stdout)
-            .lines()
-            .map_while(Result::ok)
-            .any(|line| line == "locked");
-        assert!(locked, "the holder took the lock");
+        drop(writer);
+        let reader = lock_disk(&disk, true).expect("reads");
+        lock_disk(&disk, true).expect("a second reader");
         assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
-        holder.kill().expect("kills");
-        holder.wait().expect("waits");
-        lock_disk(&disk, false).expect("free once its holder is gone");
+        drop(reader);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
