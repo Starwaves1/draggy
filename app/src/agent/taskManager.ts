@@ -12,7 +12,7 @@ import {
 import { keepToolResults } from "./contextFit";
 import { compactBudgetChars } from "./contextBreakdown";
 import { measureTurn, runAgentTurn } from "./agentLoop";
-import { createHookRunner } from "./hookRunner";
+import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
 import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
@@ -47,6 +47,7 @@ import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import type { AgentTurn } from "../chat/agentPolicy";
 import type { CheckCommand, ProjectLintConfig } from "./lintLoop";
+import { uiText } from "../i18n";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
  * keeps going elsewhere, and several can run at once. */
@@ -645,11 +646,12 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
       // A hook notice is a quiet line in the chat, like the background-task notes.
       const hookNote = (content: string) => {
-        if (!live()) return;
+        if (!live()) return false;
         host.updateSession(chatId, (s) => ({
           ...s,
           messages: [...s.messages, { id: generateId(), role: "user", content, notice: "hook_note" }],
         }));
+        return true;
       };
       const workspaceId = request.workspaceId ?? "";
       const hooks = createHookRunner({
@@ -658,13 +660,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           loadProjectHooks(workspaceId, request.settings.hookTrust[workspaceId]).then((project) => ({
             entries: project.trusted ? project.entries : [],
             untrusted: !project.trusted && project.entries.length > 0,
+            unreadable: project.unreadable,
           })),
-        onNotice: (notice) =>
-          hookNote(
-            notice.kind === "untrusted"
-              ? host.t("hooksUntrustedNotice")
-              : `${host.t("hookFailedNotice")} ${notice.event}: ${notice.message}`,
-          ),
+        onNotice: (notice) => hookNote(hookNoticeText(notice, host.t)),
         workspaceId,
         chatId,
         cwd: request.environment.projectRoot ?? "",
@@ -875,7 +873,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "AbortError") {
         failed = true;
-        const errorMessage = err.message || "Error generating response.";
+        const errorMessage = err.message || uiText("errorFallback");
         const errorKind = classifyTurnError(errorMessage);
         failedKind = errorKind;
         logRendererError("chat", "turn failed", err, { chatId, model, kind: errorKind, shown: "failed assistant message" }, correlationId);

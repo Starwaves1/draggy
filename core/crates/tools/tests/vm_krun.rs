@@ -10,7 +10,7 @@ use draggy_tools::git::{Git, RepoState};
 use draggy_tools::spawn::{CancelToken, CaptureLimits, Stream};
 use draggy_tools::vm::git_guard::{GitGuard, Guarded, STATE_FILE};
 use draggy_tools::vm::krun::{KrunConfig, KrunSandbox};
-use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, VmConfig};
+use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, SandboxError, VmConfig};
 use tokio::sync::mpsc;
 
 fn config(project: &Path, network: bool) -> Option<KrunConfig> {
@@ -106,6 +106,42 @@ async fn a_write_in_the_project_lands_on_the_host() {
         .expect("the file is on the host");
     assert_eq!(written, "written\n");
     vm.stop().await;
+}
+
+#[tokio::test]
+async fn a_second_vm_on_a_writable_disk_is_refused_until_the_first_stops() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(mut config) = config(project.path(), false) else {
+        return;
+    };
+    let disk = tempfile::NamedTempFile::new_in(env!("CARGO_TARGET_TMPDIR")).expect("disk file");
+    let copied = std::process::Command::new("cp")
+        .args(["--reflink=auto", "--sparse=always"])
+        .arg(&config.root_disk)
+        .arg(disk.path())
+        .status()
+        .expect("cp");
+    assert!(copied.success());
+    config.root_disk = disk.path().to_path_buf();
+    config.root_read_only = false;
+
+    let first = KrunSandbox::start(config.clone()).await.expect("boots");
+    let second = KrunSandbox::start(config.clone()).await;
+    assert!(
+        matches!(second, Err(SandboxError::InUse)),
+        "{:?}",
+        second.err()
+    );
+    assert_eq!(
+        code(&run(&first, "true", "").await),
+        Some(0),
+        "the first VM goes on"
+    );
+    first.stop().await;
+    let third = KrunSandbox::start(config)
+        .await
+        .expect("boots once the first is gone");
+    third.stop().await;
 }
 
 #[tokio::test]

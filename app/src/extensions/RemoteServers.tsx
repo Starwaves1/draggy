@@ -39,6 +39,7 @@ export default function RemoteServers({
   const [url, setUrl] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [signInProblem, setSignInProblem] = useState<string | null>(null);
 
   const api = window.draggy?.mcp;
 
@@ -74,6 +75,7 @@ export default function RemoteServers({
 
   const act = async (id: string, work: () => Promise<unknown>) => {
     setBusy(id);
+    setSignInProblem(null);
     try {
       await work();
       onChanged();
@@ -81,6 +83,14 @@ export default function RemoteServers({
       setBusy(null);
     }
   };
+
+  const signIn = (id: string, label: string) =>
+    act(id, async () => {
+      const answer = await api?.signIn(id);
+      if (answer && !answer.success) {
+        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), answer.error].filter(Boolean).join(" "));
+      }
+    });
 
   if (!api) return null;
 
@@ -93,7 +103,7 @@ export default function RemoteServers({
       </div>
 
       {remotes.length === 0 ? (
-        <p className="px-1 text-[13px] text-text-secondary">{t("noRemoteServers")}</p>
+        <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noRemoteServers")}</p>
       ) : (
         <ExtensionList>
           {remotes.map(([id, entry]) => {
@@ -115,7 +125,7 @@ export default function RemoteServers({
                   />
                 }
                 menu={[
-                  { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void act(id, () => api.signIn(id)) },
+                  { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void signIn(id, label) },
                   { id: "sign-out", label: t("signOut"), icon: <Icon name="sign-out" size={16} />, onSelect: () => void act(id, () => api.signOut(id)) },
                   { type: "separator", id: "sep" },
                   { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => void act(id, () => api.forget(id)) },
@@ -125,6 +135,12 @@ export default function RemoteServers({
             );
           })}
         </ExtensionList>
+      )}
+
+      {signInProblem && (
+        <p role="alert" className="px-1 text-[0.75rem] text-danger">
+          {signInProblem}
+        </p>
       )}
 
       <Dialog
@@ -153,25 +169,25 @@ export default function RemoteServers({
           }}
         >
           <label className="block">
-            <span className="text-[12px] font-medium text-text-secondary">{t("serverName")}</span>
+            <span className="text-[0.75rem] font-medium text-text-secondary">{t("serverName")}</span>
             <input
               data-autofocus
               value={name}
               onChange={(event) => setName(event.target.value)}
-              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[13px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </label>
           <label className="block">
-            <span className="text-[12px] font-medium text-text-secondary">{t("serverAddress")}</span>
+            <span className="text-[0.75rem] font-medium text-text-secondary">{t("serverAddress")}</span>
             <input
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://tools.example/mcp"
-              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 font-mono text-[12px] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
           </label>
           {problem && (
-            <p role="alert" className="text-[12px] text-danger">
+            <p role="alert" className="text-[0.75rem] text-danger">
               {problem}
             </p>
           )}

@@ -48,7 +48,9 @@ interface ChatScreenProps {
   onPatchSettings: (patch: Partial<AppSettings>) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
-  onPermissionMode?: (mode: PermissionMode) => void;
+  /** Where Code goes back to from Plan only once the model can use tools again. */
+  planReturn?: PermissionMode;
+  onPermissionMode?: (mode: PermissionMode, planReturn?: PermissionMode) => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
   onProjectMemory?: () => void;
@@ -87,6 +89,7 @@ export default function ChatScreen({
   settings,
   onPatchSettings,
   permissionMode,
+  planReturn,
   onPermissionMode,
   onApproval,
   onRevert,
@@ -131,8 +134,9 @@ export default function ChatScreen({
 
   useToollessPlan({
     active: surface === "code",
-    toolsUnavailable: session.toolsUnavailable,
+    canUseTools: session.modelInfo ? !session.toolsUnavailable : undefined,
     permissionMode,
+    planReturn,
     onPermissionMode,
   });
 
@@ -307,7 +311,7 @@ export default function ChatScreen({
           >
             <div className="flex flex-col items-center gap-2 text-text-secondary">
               <Icon name="file-arrow-up" size={24} />
-              <p className="text-[15px] font-medium text-text-primary">{t("dropFiles")}</p>
+              <p className="text-[0.9375rem] font-medium text-text-primary">{t("dropFiles")}</p>
             </div>
           </motion.div>
         )}
@@ -315,7 +319,7 @@ export default function ChatScreen({
 
       {isHome ? (
         <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh]">
-          <h1 className="max-w-[720px] mb-6 text-center display-line text-[32px] leading-10 font-semibold tracking-[-0.01em] text-text-primary text-balance">
+          <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 font-semibold tracking-[-0.01em] text-text-primary text-balance">
             <TypedGreeting key={greeting} text={greeting} />
           </h1>
           {composer}

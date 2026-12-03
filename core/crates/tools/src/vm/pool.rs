@@ -14,6 +14,8 @@ use crate::spawn::{CancelToken, CaptureLimits};
 
 /// How long a VM with nothing running stays up.
 pub const IDLE_STOP: Duration = Duration::from_secs(5 * 60);
+/// How long a boot waits for the project's previous VM to stop, since both cannot have its disk open.
+const STOP_WAIT: Duration = Duration::from_secs(60);
 
 struct Slot<B> {
     network: bool,
@@ -48,6 +50,7 @@ impl<B> Drop for Busy<B> {
 pub struct Pool<B: Sandbox> {
     config: Box<dyn Fn(VmConfig) -> B::Config + Send + Sync>,
     idle: Duration,
+    stop_wait: Duration,
     slots: Mutex<HashMap<PathBuf, Arc<Slot<B>>>>,
     turns: Mutex<HashMap<PathBuf, Arc<Turn<()>>>>,
 }
@@ -65,6 +68,7 @@ where
         Arc::new(Self {
             config: Box::new(config),
             idle,
+            stop_wait: STOP_WAIT,
             slots: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashMap::new()),
         })
@@ -126,7 +130,14 @@ where
             .slot
             .vm
             .get_or_try_init(|| async {
-                let turn = self.turn(project).lock_owned().await;
+                let turn = tokio::time::timeout(self.stop_wait, self.turn(project).lock_owned())
+                    .await
+                    .map_err(|_| {
+                        SandboxError::Boot(format!(
+                            "the project's previous VM has not stopped after {} s; a command started in it may still be running",
+                            self.stop_wait.as_secs()
+                        ))
+                    })?;
                 let config = (self.config)(VmConfig {
                     project: project.to_path_buf(),
                     network: busy.slot.network,
@@ -307,6 +318,8 @@ mod tests {
         networks: Mutex<Vec<bool>>,
         alive: AtomicUsize,
         overlapped: std::sync::atomic::AtomicBool,
+        /// Makes every stop hang, as a VM whose process never ends.
+        stuck: std::sync::atomic::AtomicBool,
     }
 
     /// Answers every run at once, or after a cancel when the command is `hang`.
@@ -354,6 +367,9 @@ mod tests {
 
         /// Slow, as a VM's process takes time to end, so a boot that does not wait for it overlaps.
         async fn stop(self) {
+            if self.log.stuck.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
             self.log.alive.fetch_sub(1, Ordering::SeqCst);
             self.log.stops.fetch_add(1, Ordering::SeqCst);
@@ -361,9 +377,20 @@ mod tests {
     }
 
     fn pool(idle: Duration) -> (Arc<Pool<Fake>>, Arc<Log>) {
+        waiting(idle, STOP_WAIT)
+    }
+
+    /// A pool whose boots wait `stop_wait` for the project's previous VM to stop.
+    fn waiting(idle: Duration, stop_wait: Duration) -> (Arc<Pool<Fake>>, Arc<Log>) {
         let log = Arc::new(Log::default());
         let config_log = log.clone();
-        let pool = Pool::new(idle, move |vm: VmConfig| (config_log.clone(), vm.network));
+        let pool = Arc::new(Pool {
+            config: Box::new(move |vm: VmConfig| (config_log.clone(), vm.network)),
+            idle,
+            stop_wait,
+            slots: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashMap::new()),
+        });
         (pool, log)
     }
 
@@ -484,6 +511,68 @@ mod tests {
         assert!(
             !log.overlapped.load(Ordering::SeqCst),
             "the new VM booted only after the old one stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_vm_waits_for_the_old_ones_last_run_then_boots() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        let cancel = CancelToken::new();
+        let old_run = cancel.clone();
+        let run_pool = pool.clone();
+        let running = tokio::spawn(async move {
+            run_pool
+                .exec(
+                    Path::new("/p"),
+                    false,
+                    &run("hang"),
+                    &old_run,
+                    CaptureLimits::unbounded(),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let next_pool = pool.clone();
+        let next = tokio::spawn(async move { next_pool.prepare(Path::new("/p"), true).await });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            log.starts.load(Ordering::SeqCst),
+            1,
+            "no boot while the old VM runs a command"
+        );
+        cancel.cancel();
+        running.await.expect("joins").expect("ends");
+        next.await
+            .expect("joins")
+            .expect("boots once the old VM is gone");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(log.stops.load(Ordering::SeqCst), 1);
+        assert!(!log.overlapped.load(Ordering::SeqCst));
+        assert_eq!(pool.running(), [PathBuf::from(project)]);
+    }
+
+    #[tokio::test]
+    async fn a_boot_gives_up_when_the_old_vm_never_stops() {
+        let (pool, log) = waiting(IDLE_STOP, Duration::from_millis(300));
+        let project = Path::new("/p");
+        pool.prepare(project, false).await.expect("starts");
+        log.stuck.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        let error = pool.prepare(project, true).await.expect_err("gives up");
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(300) && waited < Duration::from_secs(3),
+            "{waited:?}"
+        );
+        assert!(
+            matches!(&error, SandboxError::Boot(reason) if reason.contains("previous VM has not stopped after")),
+            "{error}"
+        );
+        assert_eq!(
+            log.starts.load(Ordering::SeqCst),
+            1,
+            "no second VM on its disk"
         );
     }
 
