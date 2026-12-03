@@ -34,3 +34,10 @@ $sandbox = Join-Path $PSScriptRoot '..\sandbox\Cargo.toml'
 cargo build --release --quiet --manifest-path $sandbox
 if ($LASTEXITCODE -ne 0) { throw "sandbox launcher build failed ($LASTEXITCODE)" }
 Write-Output 'built draggy-sandbox.exe'
+# The draggy command-line program, with the app's version so `draggy --version` matches the app.
+$core = Join-Path $PSScriptRoot '..\..\core'
+$env:DRAGGY_VERSION = (Get-Content -Raw (Join-Path $PSScriptRoot '..\package.json') | ConvertFrom-Json).version
+cargo build --release --quiet --manifest-path (Join-Path $core 'Cargo.toml') -p draggy-cli --target-dir (Join-Path $core 'target')
+if ($LASTEXITCODE -ne 0) { throw "draggy build failed ($LASTEXITCODE)" }
+Copy-Item -LiteralPath (Join-Path $core 'target\release\draggy.exe') -Destination (Join-Path $dir 'draggy.exe') -Force
+Write-Output 'built draggy.exe'

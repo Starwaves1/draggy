@@ -41,6 +41,7 @@
       "../../LICENSE": "LICENSE",
       "../../NOTICE": "NOTICE",
       "../sandbox/target/release/draggy-sandbox.exe": "sandbox/draggy-sandbox.exe",
+      "binaries/draggy.exe": "bin/draggy.exe",
       "../skills-library/": "skills-library/"
     },
     "publisher": "The Draggy authors",

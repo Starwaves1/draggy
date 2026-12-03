@@ -16,6 +16,15 @@
   ${AndIfNot} ${Silent}
     !insertmacro DRAGGY_SETUP_WSL "$PROGRAMFILES64\WSL" "$WINDIR\System32" "$APPDATA\Draggy"
   ${EndIf}
+  ; Puts bin\draggy.exe on the user's PATH on every install. The app edits PATH, since NSIS strings stop at 1024 characters.
+  nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --add-cli-to-path'
+  Pop $0
+!macroend
+
+; Takes bin off the user's PATH while the app that does it is still there.
+!macro NSIS_HOOK_PREUNINSTALL
+  nsExec::ExecToLog '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-cli-from-path'
+  Pop $0
 !macroend
 
 ; WSL 3 puts wslc.exe in WSL_DIR. That file decides, not wsl.exe's exit code: it exits 0 when it did nothing.

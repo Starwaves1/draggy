@@ -13,10 +13,12 @@
     ],
     "externalBin": [
       "binaries/ffmpeg",
-      "binaries/ffprobe"
+      "binaries/ffprobe",
+      "binaries/draggy"
     ],
     "resources": {
       "../sandbox/target/release/draggy-sandbox.exe": null,
+      "binaries/draggy.exe": null,
       "binaries/node-res/node": "node/node",
       "binaries/npm/": "npm/"
     },

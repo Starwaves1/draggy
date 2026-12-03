@@ -12,8 +12,15 @@
     "icon": [
       "icons/icon.png"
     ],
+    "externalBin": [
+      "binaries/node",
+      "binaries/ffmpeg",
+      "binaries/ffprobe",
+      "binaries/draggy"
+    ],
     "resources": {
       "../sandbox/target/release/draggy-sandbox.exe": null,
+      "binaries/draggy.exe": null,
       "../sandbox/target/release/draggy-sandbox": "sandbox/draggy-sandbox",
       "binaries/npm/": "npm/",
       "binaries/krun/": "sandbox/krun/"

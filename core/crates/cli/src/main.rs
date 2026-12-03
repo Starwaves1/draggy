@@ -69,6 +69,12 @@ Exit codes:
   5    reached --max-turns
   130  cancelled (Ctrl-C)";
 
+/// The app's version when the stage-sidecars scripts build this for the installers, so both report the same one.
+const VERSION: &str = match option_env!("DRAGGY_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 const DEFAULT_PROVIDER: &str = "ollama";
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
 const USAGE_EXIT: u8 = 2;
@@ -371,7 +377,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("draggy {}", env!("CARGO_PKG_VERSION"));
+            println!("draggy {VERSION}");
             ExitCode::SUCCESS
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
