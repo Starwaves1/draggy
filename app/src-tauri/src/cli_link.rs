@@ -11,8 +11,8 @@ use serde::Serialize;
 /// Where the link goes. `/usr/local/bin` is on the default PATH of every macOS shell.
 pub const LINK: &str = "/usr/local/bin/draggy";
 
-/// Arguments: the program, the link, the prompt text. Paths arrive as arguments and reach the shell only through
-/// `quoted form of`. The test before `ln` keeps a file that appeared since the check from being replaced.
+/// Arguments: the program, the link, the prompt text. Paths reach the shell only through `quoted form of`.
+/// The test before `ln` refuses anything but a link; a file placed between the test and `ln` is still replaced.
 const INSTALL: &str = r#"on run argv
 	set {cliPath, linkPath, promptText} to argv
 	set AppleScript's text item delimiters to "/"
