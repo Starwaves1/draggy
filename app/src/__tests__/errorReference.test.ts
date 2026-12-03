@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import registry from "../../../shared/errors/registry.json";
-import { BY_KIND, BY_TEXT, IMAGE_ERRORS } from "../ai/engineErrors";
+import { BY_KIND, BY_TEXT, IMAGE_ERRORS, failureText } from "../ai/engineErrors";
 import { translations } from "../translations";
 
 // shared/errors/registry.json maps every error to its entry on the docs' error page, to a planned entry (todo),
@@ -79,6 +79,10 @@ describe("the error registry", () => {
     expect(bare).toEqual([]);
     expect(sites.filter(({ site }) => !site).map(({ file }) => `${file}: failureText needs its site as a string literal`)).toEqual([]);
     expect(unlisted(sites.map(({ site }) => `show:${site}`))).toEqual([]);
+  });
+
+  it("does not send an API server that will not listen to the engine's port entry", () => {
+    expect(failureText("settings/ApiServerField.tsx#status-error", "listen EADDRINUSE")).not.toContain("port-in-use");
   });
 
   it("has no line for a translation key or site that is gone", () => {
