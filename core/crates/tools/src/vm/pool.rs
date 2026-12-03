@@ -132,12 +132,7 @@ where
             .get_or_try_init(|| async {
                 let turn = tokio::time::timeout(self.stop_wait, self.turn(project).lock_owned())
                     .await
-                    .map_err(|_| {
-                        SandboxError::Boot(format!(
-                            "the project's previous VM has not stopped after {} s; a command started in it may still be running",
-                            self.stop_wait.as_secs()
-                        ))
-                    })?;
+                    .map_err(|_| self.not_stopped())?;
                 let config = (self.config)(VmConfig {
                     project: project.to_path_buf(),
                     network: busy.slot.network,
@@ -150,6 +145,13 @@ where
             })
             .await?;
         Ok(&running.vm)
+    }
+
+    fn not_stopped(&self) -> SandboxError {
+        SandboxError::Boot(format!(
+            "the project's previous VM has not stopped after {} s; a command started in it may still be running",
+            self.stop_wait.as_secs()
+        ))
     }
 
     /// Starts the project's VM if it is not running, so the first command does not wait for the boot.
