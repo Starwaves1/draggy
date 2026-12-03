@@ -5,6 +5,7 @@ import {
   EmptyState,
   IconButton,
   Kbd,
+  shortcutLabel,
   SegmentedControl,
   Skeleton,
   StatusDot,
@@ -166,7 +167,7 @@ export default function ComponentGallery() {
             <Button variant="primary" size="dense">
               Dense Pill
             </Button>
-            <IconButton name="copy" label="Copy text" shortcut="Ctrl+C" />
+            <IconButton name="copy" label="Copy text" shortcut={shortcutLabel("Mod+C")} />
             <IconButton name="arrow-clockwise" label="Refresh" variant="secondary" />
             <IconButton name="trash" label="Delete" variant="danger" />
           </div>
@@ -240,9 +241,7 @@ export default function ComponentGallery() {
               <span className="text-sm">{t.idle}</span>
             </div>
             <div className="flex items-center gap-2 ms-4">
-              <Kbd>Ctrl</Kbd>
-              <Kbd>Shift</Kbd>
-              <Kbd>D</Kbd>
+              <Kbd>{shortcutLabel("Mod+Shift+D")}</Kbd>
               <Kbd>Esc</Kbd>
             </div>
           </div>

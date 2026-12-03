@@ -23,6 +23,19 @@ describe("ShortcutsSheet", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: t("closeDialog") }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("shows Cmd keys on macOS and keeps Ctrl only for Ctrl+Tab", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15");
+    try {
+      render(<ShortcutsSheet open onClose={() => {}} t={t} />);
+      const keys = within(screen.getByRole("dialog")).getAllByText((_, element) => element?.tagName === "KBD").map((k) => k.textContent);
+      expect(keys).toContain("⌘K");
+      expect(keys).toContain("⌘Shift+P");
+      expect(keys.filter((key) => key?.includes("Ctrl"))).toEqual(["Ctrl+Tab", "Ctrl+Shift+Tab"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe("CommandPalette", () => {

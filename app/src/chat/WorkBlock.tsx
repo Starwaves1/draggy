@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon, Spark } from "../ui";
+import { Icon, Spark, shortcutLabel } from "../ui";
 import ResearchRunCard from "./ResearchRunCard";
 import SiteBadge from "./SiteBadge";
 import { fillComposer } from "./mentions";
@@ -582,7 +582,7 @@ export function WorkBlock({
         <button
           type="button"
           onClick={() => void window.draggy?.commands?.detach(step.runId as string)}
-          title={`${t("sendToBackground")} (Ctrl+Alt+B)`}
+          title={`${t("sendToBackground")} (${shortcutLabel("Mod+Alt+B")})`}
           className={linkClass}
         >
           {t("sendToBackground")}

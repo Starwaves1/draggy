@@ -15,7 +15,7 @@ import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, useMentionHits, ty
 import { isBinary } from "../utils";
 import { draftKeyFor } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
-import { Chip, Fuse, Icon, IconButton, Kbd, Menu, Popover, type MenuEntry } from "../ui";
+import { Chip, Fuse, Icon, IconButton, Kbd, Menu, Popover, shortcutLabel, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
@@ -603,8 +603,8 @@ export function Composer({
                 {queued && chat.isGenerating && (
                     <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[0.75rem] text-text-secondary">
                         <span className="inline-flex items-center gap-1.5"><Kbd>Enter</Kbd>{t("queueKeyNext")}</span>
-                        <span className="inline-flex items-center gap-1.5"><Kbd>Ctrl+Enter</Kbd>{t("queueKeyQueue")}</span>
-                        <span className="inline-flex items-center gap-1.5"><Kbd>Ctrl+Shift+Enter</Kbd>{t("queueKeyInterrupt")}</span>
+                        <span className="inline-flex items-center gap-1.5"><Kbd>{shortcutLabel("Mod+Enter")}</Kbd>{t("queueKeyQueue")}</span>
+                        <span className="inline-flex items-center gap-1.5"><Kbd>{shortcutLabel("Mod+Shift+Enter")}</Kbd>{t("queueKeyInterrupt")}</span>
                     </p>
                 )}
 
@@ -849,7 +849,7 @@ export function Composer({
                                                     t(EFFORT_LABELS[settings.effort])
                                                 )
                                             }
-                                            title={`${t("effort")}: ${t(EFFORT_LABELS[settings.effort])} (Ctrl+Shift+E)${sentNote}`}
+                                            title={`${t("effort")}: ${t(EFFORT_LABELS[settings.effort])} (${shortcutLabel("Mod+Shift+E")})${sentNote}`}
                                         />
                                     )}
                                 >
@@ -884,7 +884,7 @@ export function Composer({
                                                 modelLabel(model)
                                             )
                                         }
-                                        title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (Ctrl+Shift+I)`}
+                                        title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (${shortcutLabel("Mod+Shift+I")})`}
                                     />
                                 )}
                             >

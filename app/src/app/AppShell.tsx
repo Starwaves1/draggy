@@ -8,6 +8,7 @@ import { Toast } from "../ui/Toast";
 import { CommandPalette, type PaletteItem } from "../ui/CommandPalette";
 import { recallResults, useChatRecall } from "./useChatRecall";
 import { ShortcutsSheet } from "../ui/ShortcutsSheet";
+import { shortcutLabel } from "../ui/shortcutLabel";
 import { useApiBridge } from "../api/useApiBridge";
 import { useGitStatus } from "../project/useGitStatus";
 import SettingsPage from "../settings/SettingsPage";
@@ -1169,7 +1170,7 @@ export default function AppShell({
         label: mode === "code" && codeHome ? t("newProject") : mode === "code" ? t("newSession") : t("newDiscussion"),
         category: t("paletteSectionActions"),
         icon: "plus",
-        shortcut: "Ctrl+N",
+        shortcut: shortcutLabel("Mod+N"),
         onSelect: () => {
           setPaletteOpen(false);
           if (mode === "code" && codeHome) handleNewProject();
@@ -1181,7 +1182,7 @@ export default function AppShell({
         label: t("toggleSidebar"),
         category: t("paletteSectionActions"),
         icon: "sidebar-simple",
-        shortcut: "Ctrl+B",
+        shortcut: shortcutLabel("Mod+B"),
         onSelect: () => {
           setPaletteOpen(false);
           toggleSidebar();
@@ -1192,7 +1193,7 @@ export default function AppShell({
         label: mode === "chat" ? t("codeMode") : t("chatMode"),
         category: t("paletteSectionActions"),
         icon: mode === "chat" ? "code" : "chat-circle",
-        shortcut: "Ctrl+Shift+X",
+        shortcut: shortcutLabel("Mod+Shift+X"),
         onSelect: () => {
           setPaletteOpen(false);
           handleSwitchMode(mode === "chat" ? "code" : "chat");
@@ -1219,7 +1220,7 @@ export default function AppShell({
         label: t("keyboardShortcuts"),
         category: t("paletteSectionActions"),
         icon: "keyboard",
-        shortcut: "Ctrl+/",
+        shortcut: shortcutLabel("Mod+/"),
         onSelect: () => {
           setPaletteOpen(false);
           setShortcutsOpen(true);
@@ -1230,7 +1231,7 @@ export default function AppShell({
         label: t("projectFiles"),
         category: t("paletteSectionPanes"),
         icon: "folder-simple",
-        shortcut: "Ctrl+Shift+F",
+        shortcut: shortcutLabel("Mod+Shift+F"),
         onSelect: () => {
           setPaletteOpen(false);
           handleOpenFiles();
@@ -1241,7 +1242,7 @@ export default function AppShell({
         label: t("diffPane"),
         category: t("paletteSectionPanes"),
         icon: "git-diff",
-        shortcut: "Ctrl+Shift+D",
+        shortcut: shortcutLabel("Mod+Shift+D"),
         onSelect: () => {
           setPaletteOpen(false);
           handleOpenDiff();
@@ -1252,7 +1253,7 @@ export default function AppShell({
         label: t("browser"),
         category: t("paletteSectionPanes"),
         icon: "globe-simple",
-        shortcut: "Ctrl+Shift+B",
+        shortcut: shortcutLabel("Mod+Shift+B"),
         onSelect: () => {
           setPaletteOpen(false);
           handleOpenBrowser();
@@ -1265,7 +1266,7 @@ export default function AppShell({
               label: t("terminal"),
               category: t("paletteSectionPanes"),
               icon: "terminal-window" as const,
-              shortcut: "Ctrl+Shift+T",
+              shortcut: shortcutLabel("Mod+Shift+T"),
               onSelect: () => {
                 setPaletteOpen(false);
                 void openShell();
@@ -1280,7 +1281,7 @@ export default function AppShell({
               label: t("closePane"),
               category: t("paletteSectionPanes"),
               icon: "x" as const,
-              shortcut: "Ctrl+\\",
+              shortcut: shortcutLabel("Mod+\\"),
               onSelect: () => {
                 setPaletteOpen(false);
                 if (currentDockLayout.active) updateDockLayout(closePane(currentDockLayout, currentDockLayout.active));
@@ -1293,7 +1294,7 @@ export default function AppShell({
         label: t("plan"),
         category: t("paletteSectionPanes"),
         icon: "check",
-        shortcut: "Ctrl+Shift+L",
+        shortcut: shortcutLabel("Mod+Shift+L"),
         onSelect: () => {
           setPaletteOpen(false);
           updateDockLayout(openPane(currentDockLayout, "plan"));
