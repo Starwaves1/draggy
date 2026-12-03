@@ -1,0 +1,78 @@
+import Cocoa
+import WebKit
+
+// Loads index.html from draggy://localhost/ in a WKWebView, serving files the way draggy_scheme.rs does
+// (always 206, ranges, a Content-Type chosen by ?type=), and prints what the page posts back.
+let dir = CommandLine.arguments[1]
+
+final class Scheme: NSObject, WKURLSchemeHandler {
+  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    let url = task.request.url!
+    let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    let forced = comps?.queryItems?.first(where: { $0.name == "type" })?.value
+    let path = url.path
+    let range = task.request.value(forHTTPHeaderField: "Range") ?? "-"
+    FileHandle.standardError.write("REQ \(path) type=\(forced ?? "-") range=\(range)\n".data(using: .utf8)!)
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: dir + path)) else {
+      task.didReceive(HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!)
+      task.didFinish()
+      return
+    }
+    if path.hasSuffix(".html") {
+      task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+        headerFields: ["Content-Type": "text/html", "Content-Length": "\(data.count)"])!)
+      task.didReceive(data)
+      task.didFinish()
+      return
+    }
+    let size = data.count
+    var start = 0
+    var end = min(size - 1, 4 * 1024 * 1024 - 1)
+    if range.hasPrefix("bytes=") {
+      let spec = range.dropFirst(6).split(separator: ",")[0]
+      let parts = spec.split(separator: "-", omittingEmptySubsequences: false)
+      if parts[0].isEmpty, let n = Int(parts[1]) { start = size - min(n, size); end = size - 1 }
+      else if let s = Int(parts[0]) { start = s; end = parts[1].isEmpty ? size - 1 : min(Int(parts[1]) ?? size - 1, size - 1) }
+    }
+    let body = data.subdata(in: start..<(end + 1))
+    let headers = [
+      "Content-Type": forced ?? "video/mp4",
+      "Accept-Ranges": "bytes",
+      "Content-Range": "bytes \(start)-\(end)/\(size)",
+      "Content-Length": "\(body.count)",
+      "Access-Control-Expose-Headers": "Content-Range",
+    ]
+    task.didReceive(HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers)!)
+    task.didReceive(body)
+    task.didFinish()
+  }
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+final class Out: NSObject, WKScriptMessageHandler {
+  func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+    let text = "\(message.body)"
+    print("PROBE " + text)
+    fflush(stdout)
+    if text == "DONE" { exit(0) }
+  }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let config = WKWebViewConfiguration()
+let scheme = Scheme()
+let out = Out()
+config.setURLSchemeHandler(scheme, forURLScheme: "draggy")
+config.userContentController.add(out, name: "out")
+let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 480, height: 320), configuration: config)
+let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+window.title = "draggy video probe"
+window.contentView = web
+window.orderFrontRegardless()
+web.load(URLRequest(url: URL(string: "draggy://localhost/index.html")!))
+DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
+  print("PROBE TIMEOUT")
+  exit(3)
+}
+app.run()

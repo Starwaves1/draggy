@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<body style="margin:0;background:#888">
+<script>
+const out = (o) => webkit.messageHandlers.out.postMessage(typeof o === "string" ? o : JSON.stringify(o));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const snap = (v) => ({
+  rs: v.readyState, ns: v.networkState, w: v.videoWidth, h: v.videoHeight, dur: v.duration,
+  t: Number(v.currentTime.toFixed(3)), paused: v.paused, err: v.error && [v.error.code, v.error.message],
+  dec: v.webkitDecodedFrameCount, drop: v.webkitDroppedFrameCount,
+  q: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : null,
+  buf: v.buffered.length ? v.buffered.end(0) : 0,
+});
+const EVENTS = ["loadstart", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "play",
+  "playing", "pause", "waiting", "stalled", "suspend", "error", "ended", "abort", "emptied", "resize"];
+
+async function run(label, src) {
+  const v = document.createElement("video");
+  v.muted = true; v.playsInline = true; v.preload = "metadata";
+  v.style.cssText = "width:160px;height:160px;object-fit:cover";
+  const events = []; const t0 = performance.now(); const seen = {};
+  for (const e of EVENTS) v.addEventListener(e, () => {
+    seen[e] = (seen[e] || 0) + 1;
+    if (seen[e] <= 2) events.push(e + "@" + Math.round(performance.now() - t0));
+  });
+  let tu = 0; v.addEventListener("timeupdate", () => tu++);
+  let frames = 0;
+  if (v.requestVideoFrameCallback) { const cb = () => { frames++; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
+  document.body.appendChild(v);
+  v.src = src;
+  await sleep(1500);
+  const before = snap(v);
+  let play = "pending";
+  v.play().then(() => { play = "resolved@" + Math.round(performance.now() - t0); },
+    (e) => { play = "rejected " + e.name + ": " + e.message; });
+  await sleep(1000);
+  const at1s = snap(v);
+  await sleep(2500);
+  out({ label, before, at1s, after: snap(v), play, timeupdates: tu, rvfcFrames: frames, events });
+  v.remove(); v.removeAttribute("src"); v.load();
+}
+
+async function blobOf(path, type) {
+  const r = await fetch(path, { headers: { Range: "bytes=0-" } });
+  return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+}
+
+(async () => {
+  try {
+    const v = document.createElement("video");
+    const types = ["video/webm", 'video/webm; codecs="vp9"', 'video/webm; codecs="vp09.00.10.08"', 'video/webm; codecs="vp8"',
+      "video/mp4", 'video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="vp09.00.10.08"'];
+    const can = {}; for (const t of types) can[t] = v.canPlayType(t);
+    const mse = {}; if (window.MediaSource) for (const t of types) mse[t] = MediaSource.isTypeSupported(t);
+    out({ ua: navigator.userAgent, canPlayType: can, mse, managedMS: !!window.ManagedMediaSource });
+    const files = [["vp9-test.webm", "video/webm"], ["vp8-test.webm", "video/webm"], ["h264-test.mp4", "video/mp4"]];
+    for (const [file, real] of files) {
+      await run(`${file} scheme as video/mp4 (app today)`, `draggy://localhost/${file}?type=video/mp4`);
+      await run(`${file} scheme as ${real}`, `draggy://localhost/${file}?type=${encodeURIComponent(real)}`);
+      await run(`${file} blob as video/mp4`, await blobOf(`/${file}?type=video/mp4`, "video/mp4"));
+      await run(`${file} blob as ${real}`, await blobOf(`/${file}?type=${encodeURIComponent(real)}`, real));
+      await run(`${file} blob untyped`, await blobOf(`/${file}`, ""));
+    }
+  } catch (e) {
+    out("ERROR " + e);
+  }
+  out("DONE");
+})();
+</script>
