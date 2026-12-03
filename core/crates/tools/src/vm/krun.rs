@@ -228,11 +228,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_disk_another_vm_holds_is_reported_as_in_use() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp dir");
         let launcher = dir.path().join("launcher");
-        std::fs::write(&launcher, "#!/bin/sh\nexit 75\n").expect("script");
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::spawn::write_program(&launcher, "#!/bin/sh\nexit 75\n");
         let config = KrunConfig {
             vm: VmConfig {
                 project: dir.path().into(),
