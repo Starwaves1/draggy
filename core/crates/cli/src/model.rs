@@ -491,16 +491,29 @@ fn finish_name(reason: FinishReason) -> &'static str {
     }
 }
 
-/// A provider failure as the user reads it. A rejected key names the provider, and leaves out the provider's text,
-/// which can echo part of the key.
+/// A provider failure as the user reads it, then the line to its entry on the docs' error page. A rejected key names
+/// the provider, and leaves out the provider's text, which can echo part of the key.
 pub fn error_text(error: &ProviderError, provider: &str) -> String {
-    if error.status == Some(401) || error.kind == ErrorKind::InvalidKey {
-        return format!("Invalid API key for {provider}.");
+    let (text, kind) = match error.status {
+        _ if error.status == Some(401) || error.kind == ErrorKind::InvalidKey => (
+            format!("Invalid API key for {provider}."),
+            ErrorKind::InvalidKey,
+        ),
+        Some(status) => (
+            format!("{provider} answered HTTP {status}: {error}"),
+            error.kind,
+        ),
+        None => (error.to_string(), error.kind),
+    };
+    match kind.slug() {
+        Some(slug) => format!("{text}\n{}", more(slug)),
+        None => text,
     }
-    match error.status {
-        Some(status) => format!("{provider} answered HTTP {status}: {error}"),
-        None => error.to_string(),
-    }
+}
+
+/// The line printed after an error that has an entry on the docs' error page.
+pub fn more(slug: &str) -> String {
+    format!("More: https://docs.draggy.org/error#{slug}")
 }
 
 /// An error and every cause under it, joined, so "error sending request" says why.
@@ -521,6 +534,7 @@ pub fn chain(error: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use draggy_tools::vm::setup::Unavailable;
 
     fn no_env(_: &str) -> Option<String> {
         None
@@ -594,7 +608,60 @@ mod tests {
             &BTreeMap::new(),
             0,
         );
-        assert_eq!(error_text(&error, "openai"), "Invalid API key for openai.");
+        assert_eq!(
+            error_text(&error, "openai"),
+            "Invalid API key for openai.\nMore: https://docs.draggy.org/error#provider-invalid-key"
+        );
+    }
+
+    #[test]
+    fn the_docs_links_agree_with_the_error_registry() {
+        let registry = draggy_testkit::shared("errors/registry.json");
+        let slug = |key: String| registry["errors"][&key].as_str();
+        let listed = |prefix: &str| {
+            ["errors", "todo"]
+                .iter()
+                .flat_map(|map| registry[map].as_object().unwrap().keys())
+                .filter(|key| key.starts_with(prefix))
+                .count()
+        };
+        let kinds = [
+            ErrorKind::NoCredit,
+            ErrorKind::RegionUnavailable,
+            ErrorKind::ContextTooLong,
+            ErrorKind::Refused,
+            ErrorKind::InvalidKey,
+            ErrorKind::ModelNotFound,
+            ErrorKind::RateLimited,
+            ErrorKind::UnknownError,
+            ErrorKind::Unreachable,
+            ErrorKind::AccountRuntimeUnavailable,
+            ErrorKind::AccountSignedOut,
+            ErrorKind::AccountLimitReached,
+            ErrorKind::AccountAccessDenied,
+        ];
+        assert_eq!(kinds.len(), listed("rs:providers::ErrorKind::"));
+        for kind in kinds {
+            let key = format!("rs:providers::ErrorKind::{kind:?}");
+            assert_eq!(kind.slug(), slug(key), "{kind:?}");
+        }
+        let reasons = [
+            Unavailable::Arch,
+            Unavailable::NoKvm,
+            Unavailable::KvmDenied,
+            Unavailable::NoLauncher,
+            Unavailable::NoLibkrun,
+            Unavailable::NoZstd,
+            Unavailable::NoWsl,
+            Unavailable::WslOld,
+            Unavailable::NoVirtualization,
+            Unavailable::RestartPending,
+        ];
+        assert_eq!(reasons.len(), listed("rs:tools::Unavailable::"));
+        for reason in reasons {
+            let key = format!("rs:tools::Unavailable::{reason:?}");
+            assert_eq!(reason.slug(), slug(key), "{reason:?}");
+        }
     }
 
     #[test]

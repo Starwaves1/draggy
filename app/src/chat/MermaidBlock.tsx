@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useContext, useEffect, useState } from "react";
 import { Icon } from "../ui";
 import { translate } from "../i18n";
@@ -119,7 +120,7 @@ export function MermaidBlock({ source }: { source: string }) {
       {current !== null && !current.ok ? (
         <div role="alert" className="flex items-center gap-2 px-4 pt-3 text-[0.8125rem] text-text-secondary">
           <Icon name="warning" size={14} />
-          <span>{t("mermaidError")}: {current.error}</span>
+          <span>{t("mermaidError")}: {failureText("chat/MermaidBlock.tsx#error", current.error)}</span>
         </div>
       ) : null}
       {showSource && current !== null ? (

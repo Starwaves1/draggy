@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useState } from "react";
 import { ConfirmDialog } from "../settings/Controls";
 import { commandSandbox, installSandbox, useGitNotice, useSandbox } from "../app/sandbox";
@@ -26,7 +27,7 @@ function gitOffText(t: (key: string) => string, off: SandboxGitOff): string {
     case "unpinned":
       return fill(t("sandboxGitOffUnpinned"), "path", off.path);
     case "unreadable":
-      return fill(fill(t("sandboxGitOffUnreadable"), "file", off.file), "error", off.error);
+      return failureText("chat/SandboxNotice.tsx#git-off-error", fill(fill(t("sandboxGitOffUnreadable"), "file", off.file), "error", off.error));
   }
 }
 
@@ -61,7 +62,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo);
   if (commands === "vm" && bootFailure !== null) {
-    return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
+    return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">{failureText("chat/SandboxNotice.tsx#boot-failure", `${t("sandboxBootFailed")} ${bootFailure}`)}</div>;
   }
   if (status.state === "none" || status.state === "ready") return null;
 
@@ -69,7 +70,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
     status.state === "missing"
       ? t("sandboxMissing").replace("{size}", String(megabytes(status.bytes)))
       : status.state === "failed"
-        ? `${t("sandboxWslFailed")} ${status.error}`
+        ? failureText("chat/SandboxNotice.tsx#wsl-failure", `${t("sandboxWslFailed")} ${status.error}`)
         : t(UNAVAILABLE[status.reason]);
   return (
     <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
@@ -87,7 +88,7 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
           </button>
         </>
       )}
-      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}`}</span>}
+      {failure !== null && <span className="block text-danger">{failureText("chat/SandboxNotice.tsx#install-failure", `${t("sandboxSetupFailed")} ${failure}`)}</span>}
       {asking && status.state === "missing" && (
         <ConfirmDialog
           title={t("sandboxConfirmTitle")}

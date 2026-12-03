@@ -4,6 +4,8 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import StartupScreen from "../StartupScreen";
 import { translations } from "../translations";
 
+const ENGINE_ARTICLE = "https://docs.draggy.org/error#engine-would-not-start";
+
 /** The engine is set up by the app itself, so a missing one is repaired rather than reported. */
 
 const t = (key: string) => translations.en[key] || key;
@@ -59,7 +61,7 @@ describe("StartupScreen engine setup", () => {
     await waitFor(() => expect(onReady).toHaveBeenCalledWith("tiny.gguf"), { timeout: 4000 });
     expect(setupEngine).toHaveBeenCalledTimes(1);
     expect(status).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText(t("missingGgufEngine"))).toBeNull();
+    expect(screen.queryByText(`${t("missingGgufEngine")} ${ENGINE_ARTICLE}`)).toBeNull();
   });
 
   it("does not run setup when the engine is already there", async () => {
@@ -76,7 +78,7 @@ describe("StartupScreen engine setup", () => {
     const onReady = vi.fn();
     render(<StartupScreen modelName="tiny.gguf" language="en" onReady={onReady} />);
 
-    expect(await screen.findByText(t("missingGgufEngine"))).toBeTruthy();
+    expect(await screen.findByText(`${t("missingGgufEngine")} ${ENGINE_ARTICLE}`)).toBeTruthy();
     expect(setupEngine).toHaveBeenCalledTimes(1);
     expect(onReady).not.toHaveBeenCalled();
   });
@@ -139,7 +141,7 @@ describe("StartupScreen failure", () => {
     render(<StartupScreen modelName="tiny.gguf" language="en" onReady={() => {}} />);
 
     expect(await screen.findByText(t("startupFailed"))).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe(t("missingGgufEngine"));
+    expect(screen.getByRole("alert").textContent).toBe(`${t("missingGgufEngine")} ${ENGINE_ARTICLE}`);
     for (const key of ["retry", "quit", "openLogFolder"]) {
       expect(screen.getByRole("button", { name: t(key) })).toBeTruthy();
     }

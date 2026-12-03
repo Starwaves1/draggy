@@ -1,3 +1,4 @@
+import { failureText, linked } from "../ai/engineErrors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
     ACCEPTED_EXTENSIONS,
@@ -264,7 +265,7 @@ export function useChatSession({
                 }
             } catch (err) {
                 logRendererError("chat", "voice transcription failed", err);
-                setFileErrors([err instanceof Error ? err.message : t("micUnavailable")]);
+                setFileErrors([err instanceof Error ? failureText("chat/useChatSession.ts#voice-transcription", err) : t("micUnavailable")]);
             } finally {
                 setMicState("idle");
                 setMicDetail("");
@@ -376,7 +377,7 @@ export function useChatSession({
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
     const videoRefusal = (name: string, reply: { code?: string; error: string }) => {
         const key = videoErrorKey(reply.code);
-        return `${name} - ${key ? t(key) : reply.error || t("unsupportedFile")}`;
+        return `${name} - ${key ? t(key) : failureText("chat/useChatSession.ts#reply-error", reply.error || t("unsupportedFile"))}`;
     };
 
     /** The attachment for an imported video; indexing starts now so it is likely done when a tool asks. */
@@ -395,7 +396,7 @@ export function useChatSession({
     /** A text-only model still gets the video's handle line, so the user is told it will not see frames. */
     const withVisionNote = (accepted: Attachment[], rejected: string[]) =>
         !visionSupported && accepted.some((file) => file.type.startsWith("video/"))
-            ? [...rejected, t("videoNoVisionNote")]
+            ? [...rejected, linked(t("videoNoVisionNote"), "t:videoNoVisionNote")]
             : rejected;
 
     const readFiles = async (files: File[]) => {
@@ -406,7 +407,7 @@ export function useChatSession({
             const plan = planAttachment(file, { visionSupported });
 
             if (plan.kind === "reject") {
-                rejected.push(`${file.name} - ${t(plan.reason)}`);
+                rejected.push(`${file.name} - ${linked(t(plan.reason), `t:${plan.reason}`)}`);
                 continue;
             }
 
@@ -447,7 +448,7 @@ export function useChatSession({
                     const parsed = await window.draggy?.readDocument(file.name, bytes);
 
                     if (!parsed?.success || !parsed.text) {
-                        rejected.push(`${file.name} - ${parsed?.error || t("unsupportedFile")}`);
+                        rejected.push(`${file.name} - ${failureText("chat/useChatSession.ts#parser-error", parsed?.error || t("unsupportedFile"))}`);
                         continue;
                     }
 

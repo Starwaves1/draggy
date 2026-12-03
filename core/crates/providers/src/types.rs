@@ -277,3 +277,24 @@ pub enum ErrorKind {
     #[serde(rename = "account-access-denied")]
     AccountAccessDenied,
 }
+
+impl ErrorKind {
+    /// The entry on the docs' error page, as shared/errors/registry.json names it. None while it has no entry.
+    pub fn slug(self) -> Option<&'static str> {
+        Some(match self {
+            Self::NoCredit => "provider-no-credit",
+            Self::RegionUnavailable => "provider-region-unavailable",
+            Self::ContextTooLong => "provider-context-too-long",
+            Self::Refused => "provider-refused",
+            Self::InvalidKey => "provider-invalid-key",
+            Self::ModelNotFound => "provider-model-not-found",
+            Self::RateLimited => "provider-rate-limited",
+            Self::UnknownError => "provider-unknown-error",
+            Self::Unreachable => "provider-unreachable",
+            Self::AccountRuntimeUnavailable => "account-runtime-unavailable",
+            Self::AccountSignedOut => "account-signed-out",
+            Self::AccountLimitReached => "account-limit-reached",
+            Self::AccountAccessDenied => return None,
+        })
+    }
+}

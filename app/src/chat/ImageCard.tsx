@@ -1,3 +1,4 @@
+import { failureText, linked } from "../ai/engineErrors";
 import { draggyUrl } from "../appUrl";
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -127,14 +128,14 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
 
       {info.status === "done" && info.referenceDropped && (
         <p role="note" className="img-err">
-          {t("imageReferenceDropped")}
+          {linked(t("imageReferenceDropped"), "t:imageReferenceDropped")}
         </p>
       )}
 
       {info.status === "error" && info.error && (
         <div className="img-err markdown-inline" role="status">
           <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={INLINE_COMPONENTS}>
-            {info.error}
+            {failureText("chat/ImageCard.tsx#info-error", info.error, { markdown: true })}
           </ReactMarkdown>
         </div>
       )}

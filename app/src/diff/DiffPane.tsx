@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
@@ -139,12 +140,12 @@ export function DiffPane({ workspaceId, rootPath, initialFile, gitStatus: initia
         if (res?.success) {
           setRawDiff(res.diff || "");
           setError(null);
-        } else setError(res?.error || t("gitNoDiff"));
+        } else setError(failureText("diff/DiffPane.tsx#git-error", res?.error || t("gitNoDiff")));
         setLoading(false);
       },
       (err) => {
         if (!live) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(failureText("diff/DiffPane.tsx#git-error", err));
         setLoading(false);
       },
     );
@@ -212,14 +213,14 @@ export function DiffPane({ workspaceId, rootPath, initialFile, gitStatus: initia
       const res = await window.draggy?.git.checkout(workspaceId, name);
       if (!res?.success) {
         logRendererEvent("diff", "WARN", "branch switch refused");
-        setError(res?.error || t("gitSwitchFailed"));
+        setError(failureText("diff/DiffPane.tsx#git-error", res?.error || t("gitSwitchFailed")));
         return;
       }
       showCommit(null);
       refresh();
     } catch (err) {
       logRendererError("diff", "branch switch failed", err);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(failureText("diff/DiffPane.tsx#git-error", err));
     }
   };
 

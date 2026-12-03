@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteModel, describeLoadedModels, listInstalledModels, pullModel, unloadModel } from "../llama";
 import type { InstalledModel, PullPhase } from "../llama";
@@ -176,7 +177,7 @@ export function useModelManager(page?: string): ModelManager {
             },
             (err: unknown) => {
               if (!job.controller.signal.aborted) {
-                const message = err instanceof Error ? err.message : String(err);
+                const message = failureText("settings/useModelManager.ts#download-error", err);
                 setError(message);
                 // A failed download stays listed so it can be tried again from where it is shown.
                 patchPull(job.name, { phase: "failed", error: message });
@@ -256,7 +257,7 @@ export function useModelManager(page?: string): ModelManager {
         refresh();
         return true;
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(failureText("settings/useModelManager.ts#model-remove-error", err));
         return false;
       }
     },
@@ -270,7 +271,7 @@ export function useModelManager(page?: string): ModelManager {
         await unloadModel(name);
         refresh();
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(failureText("settings/useModelManager.ts#unload-error", err));
       }
     },
     [refresh],

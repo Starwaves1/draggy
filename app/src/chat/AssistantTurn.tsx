@@ -1,3 +1,4 @@
+import { failureText, hasArticle, linked } from "../ai/engineErrors";
 import { useContext, useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
@@ -134,10 +135,11 @@ export function AssistantTurn({
   const hasGeneratedText = isFailed
     ? Boolean(text.trim()) && text.trim() !== errorMessage.trim()
     : Boolean(text.trim());
-  const friendlyError =
-    isFailed && displayMsg.errorKind && displayMsg.errorKind !== "unknown"
-      ? t(ERROR_KIND_KEYS[displayMsg.errorKind])
-      : null;
+  const friendlyKey =
+    isFailed && displayMsg.errorKind && displayMsg.errorKind !== "unknown" ? ERROR_KIND_KEYS[displayMsg.errorKind] : null;
+  const shownError = failureText("chat/AssistantTurn.tsx#error-markdown", errorMessage, { markdown: true });
+  // A detail that links already names the article, so the line above it does not offer it twice.
+  const friendlyError = friendlyKey && (hasArticle(shownError) ? t(friendlyKey) : linked(t(friendlyKey), `t:${friendlyKey}`, { markdown: true }));
   const view = useTranscriptView();
   // Changes put back this session, leaving message text as the historical record.
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
@@ -450,11 +452,13 @@ export function AssistantTurn({
               <div className="min-w-0 flex-1 text-[0.875rem] [&_p]:mb-1">
                 {friendlyError ? (
                   <>
-                    <p className="mb-1">{friendlyError}</p>
+                    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
+                      {friendlyError}
+                    </ReactMarkdown>
                     {/* The detail carries the help link as markdown, so it is rendered, not printed. */}
                     <div className="text-[0.75rem] text-text-tertiary wrap-anywhere">
                       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
-                        {errorMessage}
+                        {shownError}
                       </ReactMarkdown>
                     </div>
                   </>
@@ -463,7 +467,7 @@ export function AssistantTurn({
                     remarkPlugins={REMARK_PLUGINS}
                     components={MARKDOWN_COMPONENTS}
                   >
-                    {errorMessage}
+                    {shownError}
                   </ReactMarkdown>
                 )}
               </div>

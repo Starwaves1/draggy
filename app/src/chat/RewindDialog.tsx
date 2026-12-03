@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../ui";
 import { logSwallow } from "../logger";
@@ -169,7 +170,7 @@ export function RewindDialog({ request, busy: turnRunning, onRewound, onClose, t
         {failed && message && (
           <div role="alert" className="flex flex-col gap-1 text-danger">
             <p className="m-0">{t(message)}</p>
-            {failed.kind === "apply" && failed.error && <p className="m-0 break-all">{failed.error}</p>}
+            {failed.kind === "apply" && failed.error && <p className="m-0 break-all">{failureText("chat/RewindDialog.tsx#apply-error", failed.error)}</p>}
             {failed.kind === "apply" && failed.restored.length > 0 && (
               <p className="m-0 break-all">
                 {t("rewindRestored")} {failed.restored.map(shownPath).join(", ")}

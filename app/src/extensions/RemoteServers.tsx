@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
@@ -64,7 +65,7 @@ export default function RemoteServers({
     });
 
     if (!saved?.success) {
-      setProblem(saved?.error ?? null);
+      setProblem(saved?.error ? failureText("extensions/RemoteServers.tsx#save-error", saved.error) : null);
       return;
     }
 

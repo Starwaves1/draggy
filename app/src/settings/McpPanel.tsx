@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { draggyUrl } from "../appUrl";
 import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
@@ -251,7 +252,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
       ...(entry.url ? { url: entry.url, name: entry.name } : {}),
     });
     if (saved && !saved.success) {
-      setRegistryError(saved.error || t("couldNotAddServer"));
+      setRegistryError(failureText("settings/McpPanel.tsx#add-error", saved.error || t("couldNotAddServer")));
       return;
     }
     await reload();
@@ -270,7 +271,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
       cwd: server.cwd,
     });
     if (saved && !saved.success) {
-      setLocalError(saved.error || t("couldNotAddServer"));
+      setLocalError(failureText("settings/McpPanel.tsx#add-error", saved.error || t("couldNotAddServer")));
       return;
     }
     await reload();

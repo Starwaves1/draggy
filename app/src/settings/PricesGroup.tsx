@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/Button";
 import { Group, Row, Select, Toggle } from "./Controls";
@@ -43,7 +44,7 @@ export default function PricesGroup({ settings, onUpdate, t }: PricesGroupProps)
       const answer = await pricing.refresh();
       if (answer.status) setStatus(answer.status);
       const error = answer.prices?.error ?? answer.rates?.error;
-      setFailed(answer.success && !error ? null : (error ?? t("priceUpdateFailed")));
+      setFailed(answer.success && !error ? null : failureText("settings/PricesGroup.tsx#price-error", error ?? t("priceUpdateFailed")));
     } catch (error) {
       logRendererError("settings", "price refresh failed", error);
       setFailed(t("priceUpdateFailed"));

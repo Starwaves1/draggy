@@ -1,3 +1,4 @@
+import { linked } from "../ai/engineErrors";
 import type { SystemSpecs } from "../types";
 import { getRecommendedDownload, ggufLadder, rungFits, type ModelRecommendation, type RuntimeTarget } from "../modelRecommendations";
 import { selectableModels } from "../modelKinds";
@@ -47,7 +48,7 @@ export class BootError extends Error {
 
 /** What the splash prints for a failure: the key's sentence, the detail after it, or the error's own words. */
 export function bootErrorText(error: unknown, t: (key: string) => string): string {
-  if (error instanceof BootError) return error.detail !== undefined ? `${t(error.key)}: ${error.detail}` : t(error.key);
+  if (error instanceof BootError) return linked(error.detail !== undefined ? `${t(error.key)}: ${error.detail}` : t(error.key), `t:${error.key}`);
   return error instanceof Error ? error.message : t("initializationFailed");
 }
 

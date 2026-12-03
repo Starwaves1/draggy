@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BootError, downloadModel, type BootBridge } from "../boot/bootSequence";
 import { createSpeedMeter } from "../downloadSpeed";
@@ -147,7 +148,7 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
         );
       } catch (error) {
         logRendererError("onboarding", "first download failed", error);
-        setEngine({ phase: "error", percent: 0, error: error instanceof Error ? error.message : "missingGgufEngine" });
+        setEngine({ phase: "error", percent: 0, error: error instanceof Error ? failureText("onboarding/useFirstDownload.ts#engine-error", error) : "missingGgufEngine" });
       } finally {
         stopWatching?.();
       }

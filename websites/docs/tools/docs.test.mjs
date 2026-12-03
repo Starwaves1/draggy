@@ -119,14 +119,41 @@ test("the error reference keeps every id a released app links to, in every langu
   }
 });
 
-test("every error the app links to has an entry on the error reference", (t) => {
-  const source = join(docs, "..", "..", "app", "src", "ai", "engineErrors.ts");
-  if (!existsSync(source)) return t.skip(`no ${source}`);
-  const text = read(source);
-  const slugs = new Set([...text.matchAll(/slug:\s*"([a-z-]+)"|withArticle\([^;]*?,\s*"([a-z-]+)",\s*language/g)].map((m) => m[1] ?? m[2]));
-  assert.ok(slugs.size > 20, `${slugs.size} slugs found`);
-  const ids = errorIds("en");
-  for (const slug of slugs) assert.ok(ids.includes(slug), `the app links to error#${slug}, which has no entry`);
+// The 42 entries planned for issue #278. A registry key waits on one of them in `todo` until its entry is written.
+const PLANNED = new Set([
+  "unexpected-error", "startup-failed", "update-failed", "save-failed", "folder-not-writable", "disk-full", "offline",
+  "download-failed", "download-damaged", "address-blocked", "model-not-found", "engine-install-failed",
+  "image-setup-missing", "provider-no-key", "keystore-unavailable", "spending-limit-reached",
+  "sandbox-virtualization-off", "sandbox-kvm-permission", "sandbox-needs-wsl", "sandbox-not-installed",
+  "sandbox-unsupported-system", "sandbox-setup-failed", "sandbox-did-not-start", "sandbox-folder-access",
+  "git-turned-off", "file-unreadable", "file-too-large", "pdf-unreadable", "video-failed", "microphone-blocked",
+  "speech-recognition-failed", "voice-output-unavailable", "mcp-server-failed", "mcp-sign-in-failed", "hook-failed",
+  "routine-failed", "telegram-pairing-failed", "terminal-unavailable", "git-command-failed", "rewind-failed",
+  "library-indexing-failed", "api-server-refused",
+]);
+// Errors still waiting for their entry. Only goes down: lower it as entries land.
+const TODO_CEILING = 203;
+
+test("the error registry and the error reference agree", (t) => {
+  const file = join(docs, "..", "..", "shared", "errors", "registry.json");
+  if (!existsSync(file)) return t.skip(`no ${file}`);
+  const registry = JSON.parse(read(file));
+  const linked = Object.values(registry.errors).filter((value) => typeof value === "string");
+  assert.ok(linked.length > 40, `${linked.length} linked errors`);
+  for (const lang of ["en", "fr", "es", "ru"]) {
+    const ids = errorIds(lang);
+    for (const slug of new Set(linked)) assert.ok(ids.includes(slug), `${lang}: the registry links to error#${slug}, which has no entry`);
+  }
+  const shipped = JSON.parse(read(join(docs, "tools", "error-ids.json")));
+  for (const id of errorIds("en")) {
+    assert.ok(linked.includes(id) || shipped.includes(id), `error#${id} has no registry line pointing at it`);
+  }
+  for (const [key, slug] of Object.entries(registry.todo)) {
+    assert.ok(PLANNED.has(slug), `${key} waits for error#${slug}, which is not a planned entry`);
+    assert.ok(!errorIds("en").includes(slug), `error#${slug} is written: move ${key} from todo to errors`);
+  }
+  const waiting = Object.keys(registry.todo).length;
+  assert.ok(waiting <= TODO_CEILING, `${waiting} errors wait for an entry, more than the ${TODO_CEILING} allowed`);
 });
 
 test("no heading text is escaped twice in the contents or its labels", () => {

@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
@@ -111,7 +112,7 @@ export default function Canvas({
         if (!current) return;
 
         if (!result?.success) {
-          setProblem(result?.error || t("canvasCouldNotOpen"));
+          setProblem(failureText("canvas/Canvas.tsx#open-error", result?.error || t("canvasCouldNotOpen")));
           return;
         }
 
@@ -126,7 +127,7 @@ export default function Canvas({
         }
 
         if (typeof result.text !== "string") {
-          setProblem(result?.error || t("canvasCouldNotOpen"));
+          setProblem(failureText("canvas/Canvas.tsx#open-error", result?.error || t("canvasCouldNotOpen")));
           return;
         }
 
@@ -163,7 +164,7 @@ export default function Canvas({
       const result = await api.write(workspaceId, path, text);
 
       if (!result?.success) {
-        setProblem(result?.error || t("canvasCouldNotOpen"));
+        setProblem(failureText("canvas/Canvas.tsx#save-error", result?.error || t("canvasCouldNotOpen")));
         return;
       }
 

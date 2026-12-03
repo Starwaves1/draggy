@@ -1,3 +1,4 @@
+import { failureText } from "./ai/engineErrors";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatTransferred } from "./formatBytes";
 import { translations } from "./translations";
@@ -109,7 +110,7 @@ export default function StartupScreen({ modelName, language, onReady, onUseProvi
             <div className="flex flex-col gap-1.5">
               <h1 className="text-[0.9375rem] font-semibold leading-6">{t("startupFailed")}</h1>
               <p role="alert" className="text-[0.8125rem] leading-5 text-text-secondary">
-                {error.message}
+                {failureText("StartupScreen.tsx#message", error.message)}
               </p>
             </div>
             <div className="mt-2 flex items-center gap-2">

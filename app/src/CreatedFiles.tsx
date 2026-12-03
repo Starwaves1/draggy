@@ -1,3 +1,4 @@
+import { failureText } from "./ai/engineErrors";
 import { draggyUrl } from "./appUrl";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Icon, IconButton, Lightbox, type IconName } from "./ui";
@@ -58,10 +59,10 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     try {
       const outcome = await window.draggy?.listCreatedFiles();
       setFiles(outcome?.files ?? []);
-      setError(outcome?.success === false ? (outcome.error ?? "") : "");
+      setError(outcome?.success === false ? failureText("CreatedFiles.tsx#list-error", outcome.error) : "");
     } catch (failure) {
       logRendererError("app", "listing created files failed", failure);
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureText("CreatedFiles.tsx#list-error", failure));
     } finally {
       // Captured once per listing rather than read during render, so the day
       // boundaries below stay stable between renders.
@@ -113,7 +114,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
 
     const outcome = await window.draggy?.readCreatedFile(file.path);
     if (!outcome?.success) {
-      setPreview({ text: outcome?.error ?? "", truncated: false, binary: true });
+      setPreview({ text: failureText("CreatedFiles.tsx#preview-error", outcome?.error), truncated: false, binary: true });
       return;
     }
 
@@ -129,7 +130,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     const outcome = await window.draggy?.deleteCreatedFile(file.path);
 
     if (!outcome?.success) {
-      if (outcome?.error) setError(outcome.error);
+      if (outcome?.error) setError(failureText("CreatedFiles.tsx#delete-error", outcome.error));
       return;
     }
 

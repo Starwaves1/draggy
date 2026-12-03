@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { StatusDot } from "../ui/StatusDot";
@@ -295,7 +296,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
                 <StatusDot status={status.running ? "ok" : "danger"} />
                 {status.running
                   ? t("apiServerListening")
-                  : `${t("apiServerStopped")}${status.error ? `: ${status.error}` : ""}`}
+                  : `${t("apiServerStopped")}${status.error ? `: ${failureText("settings/ApiServerField.tsx#status-error", status.error)}` : ""}`}
               </p>
             </Row>
 

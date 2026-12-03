@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useEffect, useRef, useState } from "react";
 import { draggyUrl } from "../appUrl";
 import { Icon, IconButton } from "../ui";
@@ -207,7 +208,7 @@ export function VideoTile({
                 <IconButton
                   size="sm"
                   label={t("videoRetryIndex")}
-                  title={`${t("videoIndexFailed")}: ${state.error}`}
+                  title={`${t("videoIndexFailed")}: ${failureText("chat/VideoAttachment.tsx#index-error", state.error)}`}
                   name="arrow-clockwise"
                   onClick={() => void startVideoIndex(video.hash)}
                 />

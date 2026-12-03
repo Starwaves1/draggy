@@ -127,6 +127,16 @@ fn reason(status: &Status) -> String {
     }
 }
 
+/// The line to the reason's entry on the docs' error page, when it has one.
+fn more(status: &Status) -> Option<String> {
+    match status {
+        Status::NeedsWsl { reason, .. } | Status::Unavailable { reason } => {
+            reason.slug().map(crate::model::more)
+        }
+        _ => None,
+    }
+}
+
 fn unavailable(reason: Unavailable) -> String {
     match reason {
         Unavailable::Arch => "the sandbox does not run on this processor".to_owned(),
@@ -230,6 +240,9 @@ pub fn status() -> u8 {
         }
         Ok(status) => {
             println!("{NOT_READY}: {}.", reason(&status));
+            if let Some(line) = more(&status) {
+                println!("{line}");
+            }
             0
         }
         Err(error) => {

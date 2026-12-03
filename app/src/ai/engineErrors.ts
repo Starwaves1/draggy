@@ -1,48 +1,56 @@
+import registry from "../../../shared/errors/registry.json";
 import { translate } from "../i18n";
 import { translations } from "../translations";
 
 const DOCS = "https://docs.draggy.org";
+const ERRORS: Record<string, string | { none: string }> = registry.errors;
+
+/** The entry a registry key links to. None while the key waits for its entry (`todo`) or needs none. */
+export function slugFor(key: string): string | undefined {
+  const value = ERRORS[key];
+  return typeof value === "string" ? value : undefined;
+}
 
 /** The phrases llama.cpp prints. Only the image, tool-call and missing-file ones have been seen in Draggy's logs. */
-const BY_TEXT: ReadonlyArray<{ pattern: RegExp; slug: string; key: string }> = [
-  { pattern: /image input is not supported/i, slug: "image-not-supported", key: "engineImageNotSupported" },
-  { pattern: /exceeds? the available context size|context size has been exceeded/i, slug: "context-too-long", key: "engineContextTooLong" },
-  { pattern: /failed to parse (messages|tool call)/i, slug: "tool-call-unreadable", key: "engineToolCallUnreadable" },
+export const BY_TEXT: ReadonlyArray<{ pattern: RegExp; key: string }> = [
+  { pattern: /image input is not supported/i, key: "engineImageNotSupported" },
+  { pattern: /exceeds? the available context size|context size has been exceeded/i, key: "engineContextTooLong" },
+  { pattern: /failed to parse (messages|tool call)/i, key: "engineToolCallUnreadable" },
   // The whole message: "error loading model" in a failed load must not match.
-  { pattern: /^\s*loading model\.?\s*$/i, slug: "model-still-loading", key: "engineModelStillLoading" },
-  { pattern: /out of memory|failed to allocate|cudaMalloc|OutOfDeviceMemory|OutOfHostMemory/i, slug: "out-of-memory", key: "engineOutOfMemory" },
-  { pattern: /unknown model architecture/i, slug: "unsupported-architecture", key: "engineUnsupportedArchitecture" },
-  { pattern: /invalid magic characters|not within the file bounds|model is corrupted or incomplete/i, slug: "damaged-model-file", key: "engineDamagedModelFile" },
-  { pattern: /failed to load GGUF split|failed to open GGUF file/i, slug: "missing-model-file", key: "engineMissingModelFile" },
-  { pattern: /couldn't bind HTTP server socket|address already in use/i, slug: "port-in-use", key: "enginePortInUse" },
+  { pattern: /^\s*loading model\.?\s*$/i, key: "engineModelStillLoading" },
+  { pattern: /out of memory|failed to allocate|cudaMalloc|OutOfDeviceMemory|OutOfHostMemory/i, key: "engineOutOfMemory" },
+  { pattern: /unknown model architecture/i, key: "engineUnsupportedArchitecture" },
+  { pattern: /invalid magic characters|not within the file bounds|model is corrupted or incomplete/i, key: "engineDamagedModelFile" },
+  { pattern: /failed to load GGUF split|failed to open GGUF file/i, key: "engineMissingModelFile" },
+  { pattern: /couldn't bind HTTP server socket|address already in use/i, key: "enginePortInUse" },
 ];
 
 /** What the main process and the gateway name their failures, so nothing has to parse their English.
  * A kind missing here is shown in its own words, with the unknown-error article. */
-const BY_KIND: Record<string, { slug: string; key: string }> = {
-  "load-timeout": { slug: "load-timeout", key: "engineLoadTimeout" },
-  "stopped-loading": { slug: "engine-stopped-loading", key: "engineStoppedLoading" },
-  "parts-missing": { slug: "model-parts-missing", key: "engineModelPartsMissing" },
-  "another-model": { slug: "another-model-started", key: "engineAnotherModelStarted" },
-  "engine-missing": { slug: "engine-would-not-start", key: "missingGgufEngine" },
-  "port-in-use": { slug: "port-in-use", key: "enginePortInUse" },
-  "colibri-nomem": { slug: "colibri-out-of-memory", key: "engineColibriNoMemory" },
-  "colibri-io": { slug: "colibri-disk-read", key: "engineColibriDiskRead" },
-  "colibri-format": { slug: "colibri-model-format", key: "engineColibriFormat" },
-  "colibri-unsupported": { slug: "colibri-unsupported-model", key: "engineColibriUnsupported" },
-  "colibri-blocked": { slug: "colibri-blocked-by-windows", key: "engineColibriBlocked" },
-  "provider-unreachable": { slug: "provider-unreachable", key: "providerUnreachable" },
-  "provider-invalid-key": { slug: "provider-invalid-key", key: "providerInvalidKey" },
-  "provider-no-credit": { slug: "provider-no-credit", key: "providerNoCredit" },
-  "provider-rate-limited": { slug: "provider-rate-limited", key: "providerRateLimited" },
-  "provider-model-not-found": { slug: "provider-model-not-found", key: "providerModelNotFound" },
-  "provider-context-too-long": { slug: "provider-context-too-long", key: "providerContextTooLong" },
-  "provider-refused": { slug: "provider-refused", key: "providerRefused" },
-  "provider-region-unavailable": { slug: "provider-region-unavailable", key: "providerRegionUnavailable" },
-  "provider-unknown-error": { slug: "provider-unknown-error", key: "providerUnknownError" },
-  "account-signed-out": { slug: "account-signed-out", key: "accountSignedOut" },
-  "account-limit-reached": { slug: "account-limit-reached", key: "accountLimitReached" },
-  "account-runtime-unavailable": { slug: "account-runtime-unavailable", key: "accountRuntimeUnavailable" },
+export const BY_KIND: Record<string, string> = {
+  "load-timeout": "engineLoadTimeout",
+  "stopped-loading": "engineStoppedLoading",
+  "parts-missing": "engineModelPartsMissing",
+  "another-model": "engineAnotherModelStarted",
+  "engine-missing": "missingGgufEngine",
+  "port-in-use": "enginePortInUse",
+  "colibri-nomem": "engineColibriNoMemory",
+  "colibri-io": "engineColibriDiskRead",
+  "colibri-format": "engineColibriFormat",
+  "colibri-unsupported": "engineColibriUnsupported",
+  "colibri-blocked": "engineColibriBlocked",
+  "provider-unreachable": "providerUnreachable",
+  "provider-invalid-key": "providerInvalidKey",
+  "provider-no-credit": "providerNoCredit",
+  "provider-rate-limited": "providerRateLimited",
+  "provider-model-not-found": "providerModelNotFound",
+  "provider-context-too-long": "providerContextTooLong",
+  "provider-refused": "providerRefused",
+  "provider-region-unavailable": "providerRegionUnavailable",
+  "provider-unknown-error": "providerUnknownError",
+  "account-signed-out": "accountSignedOut",
+  "account-limit-reached": "accountLimitReached",
+  "account-runtime-unavailable": "accountRuntimeUnavailable",
 };
 
 /** A plan's reset in the reader's own clock; a day name only when it is not today. */
@@ -86,6 +94,21 @@ function withArticle(message: string, slug: string, language: string, options: O
     : `${message} ${url}`;
 }
 
+/** `message` with the link to the entry the registry names for `key`, or as it is when there is none yet. */
+export function linked(message: string, key: string, options: Options = {}): string {
+  const slug = slugFor(key);
+  return slug ? withArticle(message, slug, languageNow(), options) : message;
+}
+
+/** Whether `text` already links to the docs, as engineFailure's lines do. */
+export const hasArticle = (text: string) => text.includes(`${DOCS}/`);
+
+/** Text Draggy did not write, shown at `site`, with the link for `show:<site>`. Text that already links stays as it is. */
+export function failureText(site: string, raw: unknown, options: Options = {}): string {
+  const text = raw instanceof Error ? raw.message : String(raw ?? "");
+  return hasArticle(text) ? text : linked(text, `show:${site}`, options);
+}
+
 function known(text: string) {
   return BY_TEXT.find(({ pattern }) => pattern.test(text)) ?? null;
 }
@@ -96,15 +119,16 @@ export function engineFailure(source: string | EngineResult | null | undefined, 
   const result: EngineResult = typeof source === "string" ? { error: source } : (source ?? {});
   const text = String(result.error ?? "").trim();
   const params = result.params ?? {};
+  const sayLinked = (key: string, registryKey: string, values: Record<string, string> = {}) =>
+    linked(say(language, key, values), registryKey, options);
 
   if (result.kind && BY_KIND[result.kind]) {
-    const { slug } = BY_KIND[result.kind];
-    let { key } = BY_KIND[result.kind];
+    let key = BY_KIND[result.kind];
 
     // A crash whose last words are a known cause is that cause, not the generic crash.
     if (result.kind === "stopped-loading") {
       const cause = known(`${params.log ?? ""}\n${params.reason ?? ""}`);
-      if (cause) return withArticle(say(language, cause.key), cause.slug, language, options);
+      if (cause) return sayLinked(cause.key, `t:${cause.key}`);
     }
 
     const detail = params.reason ? `: ${params.reason}` : "";
@@ -112,36 +136,36 @@ export function engineFailure(source: string | EngineResult | null | undefined, 
     const provider = params.provider || say(language, "providerFallbackName");
     const time = result.kind === "account-limit-reached" ? resetTime(language, params.resetsAt) : null;
     if (time) key = "accountLimitReachedUntil";
-    return withArticle(say(language, key, { ...params, detail, provider, text, time: time ?? "" }), slug, language, options);
+    return sayLinked(key, `kind:${result.kind}`, { ...params, detail, provider, text, time: time ?? "" });
   }
 
-  if (!text) return withArticle(say(language, "engineWouldNotStart"), "engine-would-not-start", language, options);
+  if (!text) return sayLinked("engineWouldNotStart", "t:engineWouldNotStart");
 
   const match = known(text);
-  if (match) return withArticle(say(language, match.key), match.slug, language, options);
+  if (match) return sayLinked(match.key, `t:${match.key}`);
 
   // Unrecognised: the engine's own words stay, since hiding them leaves nothing to search for.
-  return withArticle(say(language, "engineUnknownProblem", { text }), "unknown-engine-error", language, options);
+  return sayLinked("engineUnknownProblem", "t:engineUnknownProblem", { text });
 }
 
-/** Image engine failures by code: the message key, and the article on it where the site has one. */
-const IMAGE_ERRORS: Record<string, { key: string; slug?: string }> = {
-  E_VRAM: { key: "imageErrorMemory", slug: "image-out-of-memory" },
-  E_ENGINE_MISSING: { key: "imageErrorNoEngine" },
-  E_ENGINE_START: { key: "imageErrorEngineStart", slug: "image-engine-would-not-start" },
-  E_LOAD_TIMEOUT: { key: "imageErrorLoadTimeout", slug: "image-engine-would-not-start" },
-  E_CRASH: { key: "imageErrorCrash", slug: "image-engine-would-not-start" },
-  "missing-library": { key: "imageErrorMissingLibrary", slug: "image-engine-would-not-start" },
-  "unsupported-cpu": { key: "imageErrorUnsupportedCpu", slug: "image-engine-unsupported-cpu" },
-  "unsupported-platform": { key: "imageErrorUnsupportedPlatform" },
-  "download-failed": { key: "imageErrorEngineDownload" },
-  E_MODEL_MISSING: { key: "imageErrorNoModel" },
-  E_MODEL_HASH: { key: "imageErrorModelDamaged", slug: "image-model-damaged" },
-  E_BUSY: { key: "imageErrorBusy" },
-  E_EXISTS: { key: "imageErrorExists" },
-  E_PATH: { key: "imageErrorPath" },
-  E_LORA: { key: "imageErrorLora" },
-  E_INIT_IMAGE: { key: "imageErrorStartImage" },
+/** Image engine failures by code (or setup kind): the message key. The registry names the article as `code:<code>`. */
+export const IMAGE_ERRORS: Record<string, string> = {
+  E_VRAM: "imageErrorMemory",
+  E_ENGINE_MISSING: "imageErrorNoEngine",
+  E_ENGINE_START: "imageErrorEngineStart",
+  E_LOAD_TIMEOUT: "imageErrorLoadTimeout",
+  E_CRASH: "imageErrorCrash",
+  "missing-library": "imageErrorMissingLibrary",
+  "unsupported-cpu": "imageErrorUnsupportedCpu",
+  "unsupported-platform": "imageErrorUnsupportedPlatform",
+  "download-failed": "imageErrorEngineDownload",
+  E_MODEL_MISSING: "imageErrorNoModel",
+  E_MODEL_HASH: "imageErrorModelDamaged",
+  E_BUSY: "imageErrorBusy",
+  E_EXISTS: "imageErrorExists",
+  E_PATH: "imageErrorPath",
+  E_LORA: "imageErrorLora",
+  E_INIT_IMAGE: "imageErrorStartImage",
 };
 
 /** What to show for an image job or engine setup that failed, in the reader's language. */
@@ -150,16 +174,15 @@ export function imageFailure(
   options: Options = {},
 ): string {
   const language = languageNow();
-  const known = IMAGE_ERRORS[result.code ?? ""] ?? IMAGE_ERRORS[result.kind ?? ""];
+  const code = IMAGE_ERRORS[result.code ?? ""] ? result.code : IMAGE_ERRORS[result.kind ?? ""] ? result.kind : undefined;
   const params = { ...(result.params ?? {}), reason: result.params?.reason || result.error || "" };
 
-  if (!known) return say(language, "imageErrorFailed", { reason: String(result.error ?? "").trim() });
-  const message = say(language, known.key, params);
-  return known.slug ? withArticle(message, known.slug, language, options) : message;
+  // A cloud image model's codes have no message of their own; the registry may still name their article.
+  if (!code) return linked(say(language, "imageErrorFailed", { reason: String(result.error ?? "").trim() }), `code:${result.code}`, options);
+  return linked(say(language, IMAGE_ERRORS[code], params), `code:${code}`, options);
 }
 
 /** The engine started and then could not be connected to. */
 export function engineUnreachable(options: Options = {}): string {
-  const language = languageNow();
-  return withArticle(say(language, "engineUnreachable"), "engine-unreachable", language, options);
+  return linked(say(languageNow(), "engineUnreachable"), "t:engineUnreachable", options);
 }

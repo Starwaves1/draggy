@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button, ConfirmDialog } from "./Controls";
@@ -73,7 +74,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
     setError("");
     const model = await resolveModel();
     if (!model) {
-      setError(manager.error || t("embedModelFailed"));
+      setError(failureText("settings/LibraryPanel.tsx#error", manager.error || t("embedModelFailed")));
       return;
     }
 
@@ -81,7 +82,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
     const result = await api.index(path, model, workspaceId);
     setProgress(null);
 
-    if (!result?.success) setError(result?.error || t("indexingFailed"));
+    if (!result?.success) setError(failureText("settings/LibraryPanel.tsx#error", result?.error || t("indexingFailed")));
     changed();
   };
 

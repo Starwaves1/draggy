@@ -1,3 +1,4 @@
+import { failureText } from "./ai/engineErrors";
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { Button, Icon } from "./ui";
@@ -55,7 +56,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <span className="font-semibold text-sm">{uiText("errorTitle")}</span>
           </div>
           <p className="text-xs font-mono text-text-secondary overflow-x-auto max-h-32 p-2 rounded-sm bg-surface-canvas border border-rule break-all whitespace-pre-wrap">
-            {this.state.error?.message || uiText("errorFallback")}
+            {failureText("ErrorBoundary.tsx#error-message", this.state.error?.message || uiText("errorFallback"))}
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Button

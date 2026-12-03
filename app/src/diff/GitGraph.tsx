@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import type { GitCommit, GitRef } from "../types";
@@ -71,9 +72,9 @@ export function GitGraph({ workspaceId, t, reloadKey, selected, onSelect }: GitG
         if (res?.success) {
           setCommits(res.commits ?? []);
           setError(null);
-        } else setError(res?.error || t("gitNoCommits"));
+        } else setError(failureText("diff/GitGraph.tsx#git-error", res?.error || t("gitNoCommits")));
       },
-      (err) => live && setError(err instanceof Error ? err.message : String(err)),
+      (err) => live && setError(failureText("diff/GitGraph.tsx#git-error", err)),
     );
     return () => {
       live = false;

@@ -1,3 +1,4 @@
+import { failureText } from "./ai/engineErrors";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { translations } from "./translations";
 import { logSwallow } from "./logger";
@@ -166,7 +167,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
       setFailure(
         isMicBlocked(error)
           ? { kind: "mic" }
-          : { kind: "error", message: String((error as { message?: unknown } | null)?.message ?? error) },
+          : { kind: "error", message: failureText("TalkScreen.tsx#error-text", (error as { message?: unknown } | null)?.message ?? error) },
       );
       setView({ ...emptyConversationView(), stage: "failed" });
     }

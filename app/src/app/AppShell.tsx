@@ -1,3 +1,4 @@
+import { failureText } from "../ai/engineErrors";
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -480,7 +481,7 @@ export default function AppShell({
         onSave: async (text) => {
           const result = await window.draggy?.files?.write(workspace.id, path, text);
           if (result?.success) return null;
-          const message = result?.error || t("undoFailed");
+          const message = failureText("app/AppShell.tsx#storage-warning-files", result?.error || t("undoFailed"));
           store.setStorageWarning(message);
           return message;
         },
@@ -556,7 +557,7 @@ export default function AppShell({
       const result = await window.draggy?.files?.revert(checkpointId);
       if (result?.success) return true;
 
-      store.setStorageWarning(result?.error || t("undoFailed"));
+      store.setStorageWarning(failureText("app/AppShell.tsx#revert-error", result?.error || t("undoFailed")));
       return false;
     },
     [store, t],
@@ -1583,7 +1584,7 @@ export default function AppShell({
                 ?.exportSession({ chatId: id, defaultName: session.title })
                 ?.catch((error: unknown) => {
                   logSwallow("chat", error, "the session archive was not saved");
-                  store.setStorageWarning(String(error));
+                  store.setStorageWarning(failureText("app/AppShell.tsx#export-error", error));
                 });
               return;
             }
@@ -1635,7 +1636,7 @@ export default function AppShell({
             const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
             void startAgentSend(typedText, getCustomCommands(), active.permissionMode, canUse, allToolNames(), (agent) =>
               runs.send(chatId, content, attachments, typedText, agent),
-            ).then(setAgentErrors, (error: unknown) => setAgentErrors([String(error)]));
+            ).then(setAgentErrors, (error: unknown) => setAgentErrors([failureText("app/AppShell.tsx#send-error", error)]));
           }}
           onRegenerateChat={onRegenerateChat}
           onSwitchVersionChat={onSwitchVersionChat}

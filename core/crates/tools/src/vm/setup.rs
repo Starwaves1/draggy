@@ -74,6 +74,24 @@ pub enum Unavailable {
     RestartPending,
 }
 
+impl Unavailable {
+    /// The entry on the docs' error page, as shared/errors/registry.json names it. None while it has no entry.
+    pub fn slug(self) -> Option<&'static str> {
+        match self {
+            Self::Arch
+            | Self::NoKvm
+            | Self::KvmDenied
+            | Self::NoLauncher
+            | Self::NoLibkrun
+            | Self::NoZstd
+            | Self::NoWsl
+            | Self::WslOld
+            | Self::NoVirtualization
+            | Self::RestartPending => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Status {

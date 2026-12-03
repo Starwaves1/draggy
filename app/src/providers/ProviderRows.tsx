@@ -15,7 +15,6 @@ import type {
   DiscoveredServer,
   ProviderCapability,
   ProviderCatalogEntry,
-  ProviderFailure,
   ProviderInstance,
   ProviderModel,
 } from "../types";
@@ -136,7 +135,7 @@ export function InstanceRow({
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [models, setModels] = useState<ProviderModel[] | null>(null);
-  const [failure, setFailure] = useState<ProviderFailure | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const [message, setMessage] = useState("");
 
   const listModels = useCallback(
@@ -146,10 +145,10 @@ export function InstanceRow({
         setModels(answer.models);
         setFailure(null);
       } else if (answer) {
-        setFailure(answer.error);
+        setFailure(engineFailure(failureOf({ ...answer.error, provider: instance.label })));
       }
     },
-    [instance.id],
+    [instance.id, instance.label],
   );
 
   // Listed only once there is something to show: a provider switched on, or a row opened.
@@ -219,7 +218,7 @@ export function InstanceRow({
           </div>
 
           {failure && !message && (
-            <p className="text-xs font-medium text-danger">{engineFailure(failureOf({ ...failure, provider: instance.label }))}</p>
+            <p className="text-xs font-medium text-danger">{failure}</p>
           )}
 
           <ModelList instance={instance} models={models} providers={providers} t={t} />
