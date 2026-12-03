@@ -3283,15 +3283,15 @@ describe("commands with and without a sandbox", () => {
     command: string,
     mode: PermissionMode = "turbo",
     answer: ApprovalAnswer = "once",
+    tool: "run_command" | "task_input" = "run_command",
   ) {
     registerCommandTools();
     const run = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
-    const { requests } = installFetch(
-      [{ toolCalls: [{ function: { name: "run_command", arguments: { command } } }] }, { content: ["Done."] }],
-      ["tools"],
-    );
-    // installFetch stubs window, so the command bridge goes in after it.
-    (window.draggy as Record<string, unknown>).commands = { run, cancel: vi.fn(), onOutput: () => () => {} };
+    const write = vi.fn(async () => ({ success: true, task: { id: "t1" } }));
+    const call = tool === "task_input" ? { task_id: "t1", text: command } : { command };
+    const { requests } = installFetch([{ toolCalls: [{ function: { name: tool, arguments: call } }] }, { content: ["Done."] }], ["tools"]);
+    // installFetch stubs window, so the command and task bridges go in after it.
+    Object.assign(window.draggy as Record<string, unknown>, { commands: { run, cancel: vi.fn(), onOutput: () => () => {} }, tasks: { write, takeInbox: async () => [] } });
     const base = makeHost();
     const asked: ApprovalRequest[] = [];
     await runAgentTurn(
@@ -3299,6 +3299,7 @@ describe("commands with and without a sandbox", () => {
         model: MODEL,
         settings: SETTINGS,
         workspaceId: "/p",
+        chatId: "chat-1",
         environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox },
         messages: [userMessage("go")],
         permission: { mode, grants: [] },
@@ -3314,8 +3315,47 @@ describe("commands with and without a sandbox", () => {
     );
     const offered = ((requests[0].tools as { function: { name: string } }[] | undefined) ?? []).map((tool) => tool.function.name);
     const options = run.mock.calls.map((call) => (call as unknown[])[3] as Record<string, unknown>);
-    return { options, asked, offered };
+    const typed = write.mock.calls.map((call) => (call as unknown[])[2]);
+    return { options, asked, offered, typed };
   }
+
+  // Background tasks run on the computer, and without a sandbox so does what is typed into them.
+  it.each([
+    ["mac", "ask"],
+    ["mac", "acceptEdits"],
+    ["mac", "turbo"],
+    ["none", "ask"],
+    ["none", "acceptEdits"],
+    ["none", "turbo"],
+  ] as const)("on %s in %s, asks before typing a command into a task", async (place, mode) => {
+    const { asked, typed } = await commandTurn(place, "ls -la", mode, "once", "task_input");
+    expect(asked.map((request) => request.tool)).toEqual(["task_input"]);
+    expect(typed).toEqual(["ls -la\r"]);
+  });
+
+  it.each(["mac", "none"] as const)("on %s types nothing the user denies", async (place) => {
+    const { asked, typed } = await commandTurn(place, "rm -rf build", "turbo", "no", "task_input");
+    expect(asked).toHaveLength(1);
+    expect(typed).toEqual([]);
+  });
+
+  it.each([
+    ["mac", "auto", "make install"],
+    ["none", "auto", "make install"],
+    ["mac", "turbo", "y"],
+    ["none", "ask", "n"],
+    ["vm", "turbo", "make install"],
+  ] as const)("on %s in %s, types %s without asking", async (place, mode, text) => {
+    const { asked, typed } = await commandTurn(place, text, mode, "once", "task_input");
+    expect(asked).toEqual([]);
+    expect(typed).toEqual([`${text}\r`]);
+  });
+
+  it.each(["mac", "none", "vm"] as const)("on %s in plan mode, types nothing", async (place) => {
+    const { asked, typed } = await commandTurn(place, "make install", "plan", "once", "task_input");
+    expect(asked).toEqual([]);
+    expect(typed).toEqual([]);
+  });
 
   it("runs a command in the VM without asking in Turbo", async () => {
     const { options, asked } = await commandTurn("vm", "make test");

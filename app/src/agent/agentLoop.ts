@@ -1240,8 +1240,9 @@ async function runTurn(
     // a plain y/n or a key press is let through.
     const typing = name === "task_input";
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(args);
-    // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
-    const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
+    // Without a sandbox, a command and text typed into a task run on the computer, so they ask like any outside command.
+    const onComputer = (place === "mac" || place === "none") && (name === "run_command" || typing);
+    const annotations = onComputer ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const shell = typeof args.shell === "string" ? args.shell : null;
     const verdict =
       typing && isHarmlessInput(args)
