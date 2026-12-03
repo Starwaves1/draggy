@@ -1,15 +1,14 @@
 //! Puts the `bin` folder holding the `draggy` command-line program on the user's PATH. The Windows installer runs
 //! `draggy-win.exe --add-cli-to-path` after copying files and `--remove-cli-from-path` before deleting them.
 
-/// `path` with `dir` added at the end, or None when it is already there. The other entries stay as they were.
+/// `path` with `dir` added at the end, or None when it is already there. Always adding `;dir` lets
+/// [`without_dir`] give back exactly the old value, a trailing `;` included.
 pub fn with_dir(path: &str, dir: &str) -> Option<String> {
     if path.split(';').any(|entry| same_dir(entry, dir)) {
         return None;
     }
     Some(if path.is_empty() {
         dir.to_owned()
-    } else if path.ends_with(';') {
-        format!("{path}{dir}")
     } else {
         format!("{path};{dir}")
     })
@@ -210,7 +209,7 @@ mod tests {
     fn adds_at_the_end_once() {
         assert_eq!(with_dir("", DIR).as_deref(), Some(DIR));
         assert_eq!(with_dir(r"C:\a", DIR), Some(format!(r"C:\a;{DIR}")));
-        assert_eq!(with_dir(r"C:\a;", DIR), Some(format!(r"C:\a;{DIR}")));
+        assert_eq!(with_dir(r"C:\a;", DIR), Some(format!(r"C:\a;;{DIR}")));
         assert_eq!(with_dir(&format!(r"C:\a;{DIR}"), DIR), None);
         assert_eq!(
             with_dir(&format!(r"{}\;C:\a", DIR.to_uppercase()), DIR),
@@ -239,15 +238,12 @@ mod tests {
     #[test]
     fn long_paths_come_back_whole_after_an_install_and_an_uninstall() {
         for len in [500, 1_100, 8_300, 40_000] {
-            let before = long_path(len);
-            let added = with_dir(&before, DIR).expect("added");
-            assert!(added.starts_with(&before) && added.len() == before.len() + DIR.len() + 1);
-            assert_eq!(with_dir(&added, DIR), None);
-            assert_eq!(
-                without_dir(&added, DIR),
-                Some(before.clone()),
-                "length {len}"
-            );
+            for before in [long_path(len), long_path(len) + ";"] {
+                let added = with_dir(&before, DIR).expect("added");
+                assert_eq!(added, format!("{before};{DIR}"));
+                assert_eq!(with_dir(&added, DIR), None);
+                assert_eq!(without_dir(&added, DIR), Some(before), "length {len}");
+            }
         }
     }
 
