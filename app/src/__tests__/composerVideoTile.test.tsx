@@ -119,12 +119,13 @@ describe("the video tile", () => {
   });
 
   describe("when play is accepted but no frame comes", () => {
-    /** WebKit with no decoder for the codec, as for VP9 in a macOS VM: metadata loads, play() resolves, no frame, no error. */
+    /** WebKit with its VP9 decoder off, as measured on macOS 27: metadata loads, play fires, then no frame, no error,
+     * and play() never settles. */
     const acceptPlay = () =>
       vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
         Object.defineProperty(this, "paused", { value: false, configurable: true });
         this.dispatchEvent(new Event("play"));
-        return Promise.resolve();
+        return new Promise<void>(() => {});
       });
     const haveReached = (readyState: number) => Object.defineProperty(video(), "readyState", { value: readyState, configurable: true });
 
