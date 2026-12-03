@@ -14,7 +14,7 @@ const snap = (v) => ({
 const EVENTS = ["loadstart", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "play",
   "playing", "pause", "waiting", "stalled", "suspend", "error", "ended", "abort", "emptied", "resize"];
 
-async function run(label, src) {
+async function run(label, src, sourceType) {
   const v = document.createElement("video");
   v.muted = true; v.playsInline = true; v.preload = "metadata";
   v.style.cssText = "width:160px;height:160px;object-fit:cover";
@@ -27,7 +27,12 @@ async function run(label, src) {
   let frames = 0;
   if (v.requestVideoFrameCallback) { const cb = () => { frames++; v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
   document.body.appendChild(v);
-  v.src = src;
+  if (sourceType) {
+    const source = document.createElement("source");
+    source.src = src; source.type = sourceType;
+    source.addEventListener("error", () => events.push("source-error@" + Math.round(performance.now() - t0)));
+    v.appendChild(source);
+  } else v.src = src;
   await sleep(1500);
   const before = snap(v);
   let play = "pending";
@@ -53,13 +58,13 @@ async function blobOf(path, type) {
     const can = {}; for (const t of types) can[t] = v.canPlayType(t);
     const mse = {}; if (window.MediaSource) for (const t of types) mse[t] = MediaSource.isTypeSupported(t);
     out({ ua: navigator.userAgent, canPlayType: can, mse, managedMS: !!window.ManagedMediaSource });
-    const files = [["vp9-test.webm", "video/webm"], ["vp8-test.webm", "video/webm"], ["h264-test.mp4", "video/mp4"]];
-    for (const [file, real] of files) {
-      await run(`${file} scheme as video/mp4 (app today)`, `draggy://localhost/${file}?type=video/mp4`);
-      await run(`${file} scheme as ${real}`, `draggy://localhost/${file}?type=${encodeURIComponent(real)}`);
-      await run(`${file} blob as video/mp4`, await blobOf(`/${file}?type=video/mp4`, "video/mp4"));
-      await run(`${file} blob as ${real}`, await blobOf(`/${file}?type=${encodeURIComponent(real)}`, real));
-      await run(`${file} blob untyped`, await blobOf(`/${file}`, ""));
+    const files = [["vp9", "vp9-test.webm", "video/webm"], ["vp8", "vp8-test.webm", "video/webm"], ["h264", "h264-test.mp4", "video/mp4"]];
+    for (const [alias, file, real] of files) {
+      await run(`${alias} no-ext served mp4 (app today)`, `draggy://localhost/x/${alias}?type=video/mp4`);
+      await run(`${alias} no-ext served ${real}`, `draggy://localhost/x/${alias}?type=${encodeURIComponent(real)}`);
+      await run(`${alias} path ends .${file.split(".")[1]} served mp4`, `draggy://localhost/e/${file}?type=video/mp4`);
+      await run(`${alias} no-ext <source type=${real}> served mp4`, `draggy://localhost/x/${alias}?type=video/mp4`, real);
+      await run(`${alias} no-ext blob typed ${real}`, await blobOf(`/x/${alias}?type=${encodeURIComponent(real)}`, real));
     }
   } catch (e) {
     out("ERROR " + e);

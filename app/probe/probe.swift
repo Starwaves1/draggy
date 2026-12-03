@@ -10,7 +10,11 @@ final class Scheme: NSObject, WKURLSchemeHandler {
     let url = task.request.url!
     let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
     let forced = comps?.queryItems?.first(where: { $0.name == "type" })?.value
-    let path = url.path
+    // /x/<name> serves <name> with no extension in the URL, like draggy://video/<hash>; /e/<file> keeps it.
+    var path = url.path
+    if path.hasPrefix("/x/") || path.hasPrefix("/e/") { path = "/" + String(path.dropFirst(3)) }
+    let aliases = ["/vp9": "/vp9-test.webm", "/vp8": "/vp8-test.webm", "/h264": "/h264-test.mp4"]
+    if let real = aliases[path] { path = real }
     let range = task.request.value(forHTTPHeaderField: "Range") ?? "-"
     FileHandle.standardError.write("REQ \(path) type=\(forced ?? "-") range=\(range)\n".data(using: .utf8)!)
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: dir + path)) else {
