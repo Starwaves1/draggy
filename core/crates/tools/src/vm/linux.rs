@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use super::git_guard::Guarded;
@@ -33,7 +33,6 @@ pub struct Setup {
     path: Option<std::ffi::OsString>,
     /// Folders under it, such as chats without a project, boot a throwaway copy instead of a kept disk.
     throwaway: Option<PathBuf>,
-    fresh_image: Arc<AtomicBool>,
 }
 
 impl Setup {
@@ -45,7 +44,6 @@ impl Setup {
             kvm: PathBuf::from("/dev/kvm"),
             path: std::env::var_os("PATH"),
             throwaway: None,
-            fresh_image: Arc::default(),
         }
     }
 
@@ -195,21 +193,16 @@ impl Setup {
         }
     }
 
-    /// Deletes project disks made from another image and those of folders gone for `ORPHAN_AFTER`.
-    pub fn sweep_projects(&self) {
-        let Some(image) = self.download() else { return };
-        if project_disk::sweep(
-            &self.projects(),
-            &self.root_image(&image),
-            SystemTime::now(),
-        ) {
-            self.fresh_image.store(true, Ordering::SeqCst);
-        }
-    }
-
-    /// True once after a sweep deleted disks because the pinned image changed, so the app says so a single time.
-    pub fn take_fresh_image(&self) -> bool {
-        self.fresh_image.swap(false, Ordering::SeqCst)
+    /// Deletes project disks made from another image and those of folders gone for `ORPHAN_AFTER`. True when a
+    /// disk went because the pinned image changed, so the caller can say every project starts fresh.
+    pub fn sweep_projects(&self) -> bool {
+        self.download().is_some_and(|image| {
+            project_disk::sweep(
+                &self.projects(),
+                &self.root_image(&image),
+                SystemTime::now(),
+            )
+        })
     }
 
     /// The bytes `project`'s kept disk takes on the host, or None when it has none.
@@ -217,9 +210,10 @@ impl Setup {
         ProjectDisk::new(&self.projects(), project).size()
     }
 
-    /// Cancels `project`'s runs, stops its VM and deletes its disk, so the next command starts from the image.
+    /// Cancels `project`'s runs, stops its VM and deletes its disk, so the next command starts from the image. For a
+    /// removed project, and for Reset.
     pub async fn reset(&self, pool: &LinuxPool, project: &Path) -> Result<(), SandboxError> {
-        let _turn = pool.stopped(project).await;
+        let _turn = pool.stopped(project).await?;
         ProjectDisk::new(&self.projects(), project)
             .delete()
             .map_err(|error| match error.kind() {
@@ -540,11 +534,9 @@ mod tests {
         assert!(matches!(error, SandboxError::InUse), "{error}");
         drop(held);
 
-        assert!(!setup.take_fresh_image());
-        setup.sweep_projects();
-        assert!(setup.take_fresh_image(), "the pinned image is not old.ext4");
-        assert!(!setup.take_fresh_image(), "said once");
+        assert!(setup.sweep_projects(), "the pinned image is not old.ext4");
         assert_eq!(setup.disk_size(&project), None);
+        assert!(!setup.sweep_projects(), "said once");
     }
 
     #[test]

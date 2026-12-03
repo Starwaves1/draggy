@@ -202,7 +202,7 @@ where
 
     /// Cancels the project's runs and stops its VM. No VM boots for the project until the returned turn drops, so
     /// its disk can be deleted meanwhile.
-    pub async fn stopped(&self, project: &Path) -> OwnedMutexGuard<()> {
+    pub async fn stopped(&self, project: &Path) -> Result<OwnedMutexGuard<()>, SandboxError> {
         let slot = lock(&self.slots).remove(project);
         // Polled first, so the turn comes to this call before any run that starts after the stop.
         let turn = self.turn(project).lock_owned();
@@ -214,7 +214,9 @@ where
                 stop_when_free(slot).await;
             }
         };
-        tokio::join!(turn, stop).0
+        tokio::time::timeout(self.stop_wait, async { tokio::join!(turn, stop).0 })
+            .await
+            .map_err(|_| self.not_stopped())
     }
 
     /// The projects with a VM running, for tests and diagnostics.
@@ -622,7 +624,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let turn = tokio::time::timeout(Duration::from_secs(2), pool.stopped(project))
             .await
-            .expect("the run is cancelled, so the stop does not wait for it");
+            .expect("the run is cancelled, so the stop does not wait for it")
+            .expect("stopped");
         let output = running.await.expect("joins").expect("ends");
         assert!(output.cancelled, "the run was cancelled");
         assert_eq!(log.stops.load(Ordering::SeqCst), 1, "the VM stopped");

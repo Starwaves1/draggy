@@ -56,10 +56,11 @@ mod host {
             let setup = {
                 let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
                 let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
-                // Chats without a project keep a throwaway disk; projects keep theirs between VMs.
+                // Chats without a project, in the storage's chats folder, keep a throwaway disk.
                 let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir)
                     .with_throwaway(data_dir.join("chats"));
                 setup.sweep_runs();
+                // The chat says so once the renderer shows the notice; until then the sweep logs it.
                 setup.sweep_projects();
                 Arc::new(setup)
             };
@@ -211,6 +212,19 @@ mod host {
                 json!({ "success": false, "error": error.to_string(), "gitNotice": git_notice })
             }
         }
+    }
+
+    /// Stops a removed project's VM and deletes its kept disk. Windows containers are not kept per project yet.
+    pub async fn forget(data_dir: &Path, resource_dir: Option<&Path>, root: &Path) {
+        #[cfg(target_os = "linux")]
+        {
+            let vms = vms(data_dir, resource_dir);
+            if let Err(error) = vms.setup.reset(&vms.pool, root).await {
+                tracing::warn!(target: "tools.vm", %error, "the removed project's sandbox disk was kept");
+            }
+        }
+        #[cfg(windows)]
+        let _ = (data_dir, resource_dir, root);
     }
 
     pub fn cancel(run_id: &str) -> bool {
@@ -370,7 +384,7 @@ pub async fn prepare(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub use host::{VmRun, cancel, run, stop_all};
+pub use host::{VmRun, cancel, forget, run, stop_all};
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn cancel(_run_id: &str) -> bool {
@@ -379,6 +393,9 @@ pub fn cancel(_run_id: &str) -> bool {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub async fn stop_all() {}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub async fn forget(_data_dir: &Path, _resource_dir: Option<&Path>, _root: &Path) {}
 
 #[cfg(test)]
 mod tests {

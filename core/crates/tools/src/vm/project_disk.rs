@@ -4,6 +4,7 @@
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ pub const ORPHAN_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 const META: &str = "project.json";
 const DISK: &str = "disk.ext4";
+
+static NEXT_PART: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Meta {
@@ -81,12 +84,6 @@ impl ProjectDisk {
                 _ => boot(error),
             })?;
             std::fs::create_dir_all(&self.folder).map_err(boot)?;
-            // Copied under another name first, so a copy cut short is never booted.
-            let part = self.folder.join("disk.ext4.part");
-            super::linux::copy_disk(image, &part)
-                .await
-                .map_err(SandboxError::Boot)?;
-            std::fs::rename(&part, &disk).map_err(boot)?;
             let canonical = project
                 .canonicalize()
                 .unwrap_or_else(|_| project.to_path_buf());
@@ -99,7 +96,26 @@ impl ProjectDisk {
             };
             let text = serde_json::to_vec_pretty(&meta)
                 .map_err(|error| SandboxError::Boot(error.to_string()))?;
-            std::fs::write(self.folder.join(META), text).map_err(boot)?;
+            let part = self.folder.join(format!(
+                "{}-{}.part",
+                std::process::id(),
+                NEXT_PART.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::write(&part, text).map_err(boot)?;
+            std::fs::rename(&part, self.folder.join(META)).map_err(boot)?;
+            // Copied under its own name, so a copy cut short is never booted and a second process copying too
+            // cannot replace a disk the first one already boots.
+            super::linux::copy_disk(image, &part)
+                .await
+                .map_err(SandboxError::Boot)?;
+            let published = std::fs::hard_link(&part, &disk);
+            let _ = std::fs::remove_file(&part);
+            match published {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                    return Err(boot(error));
+                }
+                _ => {}
+            }
         }
         File::options()
             .write(true)
@@ -126,9 +142,13 @@ impl ProjectDisk {
         }
     }
 
-    /// When a VM last booted the disk.
+    /// When a VM last booted or wrote the disk, or when its folder last changed if a copy never finished.
     fn last_used(&self) -> Option<SystemTime> {
-        std::fs::metadata(self.disk()).ok()?.modified().ok()
+        std::fs::metadata(self.disk())
+            .or_else(|_| std::fs::metadata(&self.folder))
+            .ok()?
+            .modified()
+            .ok()
     }
 }
 
