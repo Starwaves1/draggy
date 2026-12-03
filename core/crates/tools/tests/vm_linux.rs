@@ -168,13 +168,14 @@ async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
     let other = tempfile::tempdir().expect("temp dir");
     let chat = chats.path().join("c1");
     std::fs::create_dir(&chat).expect("mkdir");
-    for folder in [project.path(), chat.as_path()] {
+    for folder in [chat.as_path(), project.path()] {
         assert!(
             run(&pool, folder, false, "echo kept > /root/note")
                 .await
                 .success
         );
     }
+    // Within ext4's five seconds before it commits by itself, so only the sync at stop keeps the file.
     pool.stop_all().await;
 
     let again = run(&pool, project.path(), false, "cat /root/note").await;
