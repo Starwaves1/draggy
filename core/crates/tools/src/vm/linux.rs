@@ -533,7 +533,8 @@ mod tests {
         held.try_lock().expect("another process's VM");
         let error = setup.reset(&pool, &project).await.expect_err("in use");
         assert!(matches!(error, SandboxError::InUse), "{error}");
-        drop(held);
+        // Unlocked, not only closed: a child forked by a test beside may still hold a copy of the descriptor.
+        held.unlock().expect("unlocks");
 
         assert!(setup.sweep_projects(), "the pinned image is not old.ext4");
         assert_eq!(setup.disk_size(&project), None);

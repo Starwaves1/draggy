@@ -324,7 +324,8 @@ mod tests {
         let newer = world.image.with_file_name("image-2.ext4");
         assert!(!sweep(&world.projects, &newer, SystemTime::now()));
         assert!(path.exists());
-        drop(vm);
+        // Unlocked, not only closed: a child forked by a test beside may still hold a copy of the descriptor.
+        vm.unlock().expect("unlocks");
         disk.delete().expect("deleted once the VM is gone");
         assert!(!path.exists());
     }
