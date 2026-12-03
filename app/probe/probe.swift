@@ -45,6 +45,10 @@ final class Scheme: NSObject, WKURLSchemeHandler {
       "Content-Range": "bytes \(start)-\(end)/\(size)",
       "Content-Length": "\(body.count)",
       "Access-Control-Expose-Headers": "Content-Range",
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers": "*",
+      "Cross-Origin-Resource-Policy": "cross-origin",
+      "Cross-Origin-Embedder-Policy": "credentialless",
     ]
     task.didReceive(HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers)!)
     task.didReceive(body)
@@ -68,13 +72,15 @@ let config = WKWebViewConfiguration()
 let scheme = Scheme()
 let out = Out()
 config.setURLSchemeHandler(scheme, forURLScheme: "draggy")
+// The app's page lives on tauri://localhost, so its videos on draggy:// are cross-origin.
+config.setURLSchemeHandler(scheme, forURLScheme: "tauri")
 config.userContentController.add(out, name: "out")
 let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 480, height: 320), configuration: config)
 let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
 window.title = "draggy video probe"
 window.contentView = web
 window.orderFrontRegardless()
-web.load(URLRequest(url: URL(string: "draggy://localhost/index.html")!))
+web.load(URLRequest(url: URL(string: "tauri://localhost/index.html")!))
 DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
   print("PROBE TIMEOUT")
   exit(3)

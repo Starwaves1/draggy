@@ -49,7 +49,9 @@ async function blobOf(path, type) {
   const parts = []; let read = 0; let size = Infinity;
   while (read < size) {
     const r = await fetch(path, { headers: { Range: `bytes=${read}-` } });
-    size = Number(r.headers.get("content-range").split("/")[1]);
+    const range = r.headers.get("content-range");
+    if (!range) throw new Error("no content-range from " + path + " status " + r.status);
+    size = Number(range.split("/")[1]);
     const part = await r.arrayBuffer(); parts.push(part); read += part.byteLength;
   }
   return URL.createObjectURL(new Blob(parts, { type }));
@@ -68,7 +70,7 @@ async function blobOf(path, type) {
       const path = `/x/${name}?type=video/mp4`;
       await run(`${name} app today`, `draggy://localhost${path}`);
       await run(`${name} <source type=${real}>`, `draggy://localhost${path}`, real);
-      await run(`${name} blob typed ${real}`, await blobOf(path, real));
+      try { await run(`${name} blob typed ${real}`, await blobOf(`draggy://localhost${path}`, real)); } catch (e) { out({ label: `${name} blob`, fetchError: String(e) }); }
     }
   } catch (e) {
     out("ERROR " + e);
