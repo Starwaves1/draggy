@@ -644,13 +644,13 @@ mod tests {
             ErrorKind::Refused,
             ErrorKind::InvalidKey,
             ErrorKind::ModelNotFound,
+            ErrorKind::ToolsUnsupported,
             ErrorKind::RateLimited,
             ErrorKind::UnknownError,
             ErrorKind::Unreachable,
             ErrorKind::AccountRuntimeUnavailable,
             ErrorKind::AccountSignedOut,
             ErrorKind::AccountLimitReached,
-            ErrorKind::AccountAccessDenied,
         ];
         assert_eq!(kinds.len(), listed("rs:providers::ErrorKind::"));
         for kind in kinds {

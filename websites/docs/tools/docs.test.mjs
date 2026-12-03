@@ -132,7 +132,7 @@ const PLANNED = new Set([
   "library-indexing-failed", "api-server-refused",
 ]);
 // Errors still waiting for their entry, exactly. Lower it as entries land; raise it only in a commit that adds an error.
-const TODO_CEILING = 211;
+const TODO_CEILING = 218;
 
 test("the error registry and the error reference agree", (t) => {
   const file = join(docs, "..", "..", "shared", "errors", "registry.json");

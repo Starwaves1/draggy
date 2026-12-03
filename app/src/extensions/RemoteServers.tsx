@@ -89,7 +89,7 @@ export default function RemoteServers({
     act(id, async () => {
       const answer = await api?.signIn(id);
       if (answer && !answer.success) {
-        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), answer.error].filter(Boolean).join(" "));
+        setSignInProblem(failureText("extensions/RemoteServers.tsx#sign-in-error", [fill(t("mcpSignInFailed"), { name: label }), answer.error].filter(Boolean).join(" ")));
       }
     });
 
