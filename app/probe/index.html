@@ -46,8 +46,13 @@ async function run(label, src, sourceType) {
 }
 
 async function blobOf(path, type) {
-  const r = await fetch(path, { headers: { Range: "bytes=0-" } });
-  return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+  const parts = []; let read = 0; let size = Infinity;
+  while (read < size) {
+    const r = await fetch(path, { headers: { Range: `bytes=${read}-` } });
+    size = Number(r.headers.get("content-range").split("/")[1]);
+    const part = await r.arrayBuffer(); parts.push(part); read += part.byteLength;
+  }
+  return URL.createObjectURL(new Blob(parts, { type }));
 }
 
 (async () => {

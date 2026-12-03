@@ -37,6 +37,7 @@ final class Scheme: NSObject, WKURLSchemeHandler {
       if parts[0].isEmpty, let n = Int(parts[1]) { start = size - min(n, size); end = size - 1 }
       else if let s = Int(parts[0]) { start = s; end = parts[1].isEmpty ? size - 1 : min(Int(parts[1]) ?? size - 1, size - 1) }
     }
+    end = min(end, start + 4 * 1024 * 1024 - 1)
     let body = data.subdata(in: start..<(end + 1))
     let headers = [
       "Content-Type": forced ?? "video/mp4",
