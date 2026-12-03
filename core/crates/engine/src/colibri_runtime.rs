@@ -10,7 +10,7 @@ use crate::binary_manager::{BinaryError, Downloader, Extractor};
 use crate::platform::{Arch, Os};
 
 pub const RELEASE: &str = "v2.0.0";
-const BASE_URL: &str = "https://github.com/colibri-ai/colibri/releases/download";
+const BASE_URL: &str = "https://github.com/JustVugg/colibri/releases/download";
 
 /// One colibri archive with its published sha256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

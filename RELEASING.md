@@ -105,7 +105,7 @@ The image engine is pinned to one stable-diffusion.cpp release, with the SHA-256
 
 ## The large-model engine
 
-colibri is pinned too. `core/crates/engine/src/colibri_runtime.rs` holds the release (`RELEASE`, currently `v2.0.0`) and builds the download URLs from it. The archives are checked against that release's `SHA256SUMS.txt`. The Windows Python runtime is pinned in the same area (version, URL and SHA-256). Before a release, install colibri on a clean profile, load one catalog model, and confirm that the engine tests in `core/crates/engine/` still match the gateway's flags and its `/health` fields. A newer colibri that renames either is the usual way this breaks. Keep `NOTICE` current when the set of on-demand downloads changes.
+colibri runs on Windows only for now, and it is not pinned: `app/src-tauri/src/engines/colibri.rs` installs the newest release of `JustVugg/colibri` that is not a prerelease and checks each archive against that release's `SHA256SUMS.txt`. The embeddable Python it runs on is pinned in the same file (version, URL and SHA-256). `core/crates/engine/src/colibri_runtime.rs` pins `v2.0.0` for Linux and macOS, which the app does not call yet. Before a release, install colibri on a clean profile, load one catalog model, and confirm that the engine tests in `core/crates/engine/` still match the gateway's flags and its `/health` fields. A newer colibri that renames either is the usual way this breaks. Keep `NOTICE` current when the set of on-demand downloads changes.
 
 ## Website updates
 
