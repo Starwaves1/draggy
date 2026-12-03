@@ -78,9 +78,10 @@ config.userContentController.add(out, name: "out")
 // With "novp9", switch off WebKit's VP9 decoder features through WKPreferences' internal feature list,
 // to stand in for a macOS VM that has no VP9 decoder.
 if CommandLine.arguments.count > 2 && CommandLine.arguments[2] == "novp9" {
-  let features = (WKPreferences.perform(NSSelectorFromString("_features"))?.takeUnretainedValue() as? [NSObject]) ?? []
+  let features = ((WKPreferences.self as AnyObject).perform(NSSelectorFromString("_features"))?.takeUnretainedValue() as? [NSObject]) ?? []
   typealias SetFn = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
   let sel = NSSelectorFromString("_setEnabled:forFeature:")
+  guard config.preferences.responds(to: sel), !features.isEmpty else { print("PROBE no feature API"); exit(4) }
   let set = unsafeBitCast(config.preferences.method(for: sel), to: SetFn.self)
   for feature in features {
     let key = (feature.value(forKey: "key") as? String) ?? ""
