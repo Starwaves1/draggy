@@ -323,11 +323,24 @@ fn a_rejected_key_names_the_provider_and_exits_1() {
     );
     assert_eq!(finished.code, Some(1));
     let result = finished.result();
+    assert_eq!(result["error"], "Invalid API key for custom.");
     assert_eq!(
-        result["error"],
-        "Invalid API key for custom.\nMore: https://docs.draggy.org/error#provider-invalid-key"
+        result["more"],
+        "https://docs.draggy.org/error#provider-invalid-key"
     );
     assert!(!finished.stdout.contains("sk-123"));
+    let (text, _provider) = run(
+        &project,
+        vec![Reply::status(401, "{}")],
+        &["--output", "text"],
+    );
+    assert!(
+        text.stderr.ends_with(
+            "draggy: Invalid API key for custom.\nMore: https://docs.draggy.org/error#provider-invalid-key\n"
+        ),
+        "{}",
+        text.stderr
+    );
 }
 
 #[test]

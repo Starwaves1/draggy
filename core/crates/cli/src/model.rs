@@ -511,9 +511,21 @@ pub fn error_text(error: &ProviderError, provider: &str) -> String {
     }
 }
 
+const ERROR_PAGE: &str = "https://docs.draggy.org/error#";
+
 /// The line printed after an error that has an entry on the docs' error page.
 pub fn more(slug: &str) -> String {
-    format!("More: https://docs.draggy.org/error#{slug}")
+    format!("More: {ERROR_PAGE}{slug}")
+}
+
+/// An error's text and the link from its `More:` line, kept apart so stream-json's `error` stays the bare text.
+pub fn split_more(error: &str) -> (String, Option<String>) {
+    match error.rsplit_once("\nMore: ") {
+        Some((text, link)) if link.starts_with(ERROR_PAGE) => {
+            (text.to_owned(), Some(link.to_owned()))
+        }
+        _ => (error.to_owned(), None),
+    }
 }
 
 /// An error and every cause under it, joined, so "error sending request" says why.

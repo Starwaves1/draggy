@@ -128,6 +128,9 @@ pub fn run(options: &RunOptions) -> u8 {
         if let Some(error) = &summary.error {
             eprintln!("draggy: {error}");
         }
+        if let Some(more) = &summary.more {
+            eprintln!("More: {more}");
+        }
         if let Some(notice) = &summary.notice {
             eprintln!("draggy: {notice}");
         }
@@ -589,9 +592,12 @@ fn summarize(
             (outcome, result.text_content, None)
         }
     };
-    let error = match outcome {
-        Outcome::Failed => error,
-        _ => None,
+    let (error, more) = match (outcome, error) {
+        (Outcome::Failed, Some(error)) => {
+            let (text, more) = model::split_more(&error);
+            (Some(text), more)
+        }
+        _ => (None, None),
     };
     let notice = match outcome {
         Outcome::Timeout => Some(format!(
@@ -616,6 +622,7 @@ fn summarize(
         cost,
         text,
         error,
+        more,
         notice,
     }
 }

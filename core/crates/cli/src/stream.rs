@@ -103,6 +103,9 @@ pub struct Summary {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The error's entry on the docs' error page, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
     /// Why the answer is empty or cut short, when the run can tell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
