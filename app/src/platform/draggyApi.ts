@@ -171,6 +171,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       searchChats: (query) => ipc.invoke("db:search-chats", query),
       get: (key) => ipc.invoke("db:get", key),
       set: (key, value) => ipc.invoke("db:set", key, value),
+      swap: (key, expected, value) => ipc.invoke("db:swap", key, expected, value),
       importSessions: (sessions) => ipc.invoke("db:import", sessions),
       stats: () => ipc.invoke("db:stats"),
     },

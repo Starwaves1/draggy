@@ -13,7 +13,7 @@ export interface MemoryTab {
   /** Set when the tab cannot be used yet, such as project notes with no folder open. */
   disabledReason?: string;
   /** A switch under the path, such as trusting this folder for its notes. */
-  toggle?: { label: string; checked: boolean; onChange: (checked: boolean) => boolean };
+  toggle?: { label: string; checked: boolean; onChange: (checked: boolean) => Promise<boolean> };
   /** Resolves to null when saved, or the message to show. */
   onSave: (text: string) => Promise<string | null>;
 }
@@ -86,8 +86,11 @@ export default function MemoryEditor({ tabs, t, onClose }: MemoryEditorProps) {
             <Checkbox
               checked={checks[active]}
               onChange={(next) => {
-                if (tab.toggle?.onChange(next)) setChecks(checks.map((value, index) => (index === active ? next : value)));
-                else setError(t("memorySaveFailed"));
+                const shown = active;
+                void tab.toggle?.onChange(next).then((saved) => {
+                  if (saved) setChecks((current) => current.map((value, index) => (index === shown ? next : value)));
+                  else setError(t("memorySaveFailed"));
+                });
               }}
             />
             {tab.toggle.label}

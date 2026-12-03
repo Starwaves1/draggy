@@ -18,15 +18,15 @@ import { ConfirmDialog } from "../settings/Controls";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
 import {
   AUTO_MEMORY_FILE,
+  copyAutoMemoryAtLaunch,
   hiddenCount,
   isFolderTrusted,
-  loadProjectNotes,
-  loadUserNotes,
-  parseEditedNotes,
+  readNotes,
   renderNotes,
-  saveProjectNotes,
-  saveUserNotes,
+  saveEditedNotes,
   setFolderTrusted,
+  type MemoryNote,
+  type MemoryScope,
 } from "../project/autoMemory";
 import { planProgress, type PlanItem } from "../plan/plan";
 import { loadProjectMemory } from "../project/load";
@@ -465,6 +465,10 @@ export default function AppShell({
 
   const [memoryDraft, setMemoryDraft] = useState<{ tabs: MemoryTab[] } | null>(null);
 
+  useEffect(() => {
+    void copyAutoMemoryAtLaunch();
+  }, []);
+
   // The instructions file, then the two auto memory scopes. Each saves on its own.
   const memoryTabsFor = useCallback(
     async (workspace: Workspace, rootPath: string, drafted = "") => {
@@ -486,31 +490,40 @@ export default function AppShell({
         },
       };
 
+      // Notes that cannot be read say so, and Save refuses instead of writing over them.
+      const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+      const open = (scope: MemoryScope) =>
+        readNotes(scope, workspace.id).then(
+          (read) => ({ ...read, failure: "" }),
+          (error: unknown) => ({ notes: [] as MemoryNote[], text: null, failure: t("memoryNotLoaded").replace("{reason}", reasonOf(error)) }),
+        );
+      const saveOver = (scope: MemoryScope, opened: { text: string | null; failure: string }) => async (text: string) => {
+        if (opened.failure) return opened.failure;
+        return saveEditedNotes(scope, workspace.id, opened.text, text).catch(reasonOf);
+      };
+
+      const userNotes = await open("user");
       const user: MemoryTab = {
         id: "auto-user",
         label: t("autoMemoryTabUser"),
         path: t("autoMemoryScopeUser"),
-        initial: renderNotes(loadUserNotes()),
-        note: [editHint, t("autoMemoryBrowserOnly")].join(" "),
+        initial: renderNotes(userNotes.notes),
+        note: userNotes.failure || editHint,
         placeholder: t("autoMemoryEmpty"),
-        onSave: async (text) => {
-          const parsed = parseEditedNotes(text);
-          if (parsed.error) return parsed.error;
-          return saveUserNotes(parsed.notes) ? null : t("memorySaveFailed");
-        },
+        onSave: saveOver("user", userNotes),
       };
 
       // An untrusted folder's notes file is neither read nor written until the user trusts it here.
-      const trusted = isFolderTrusted(workspace.id);
-      const projectNotes = trusted ? await loadProjectNotes(workspace.id) : [];
-      const hidden = hiddenCount(projectNotes);
+      const trusted = await isFolderTrusted(workspace.id);
+      const projectNotes = trusted ? await open("project") : { notes: [], text: null, failure: "" };
+      const hidden = hiddenCount(projectNotes.notes);
       const overflow = hidden > 0 ? t("autoMemoryOverflow").replace("{count}", String(hidden)) : "";
       const project: MemoryTab = {
         id: "auto-project",
         label: t("autoMemoryTabProject"),
         path: AUTO_MEMORY_FILE,
-        initial: renderNotes(projectNotes),
-        note: [trusted ? editHint : t("autoMemoryTrustHint"), overflow].filter(Boolean).join(" "),
+        initial: renderNotes(projectNotes.notes),
+        note: [projectNotes.failure || (trusted ? editHint : t("autoMemoryTrustHint")), overflow].filter(Boolean).join(" "),
         placeholder: t("autoMemoryEmpty"),
         toggle: {
           label: t("autoMemoryTrust"),
@@ -518,10 +531,8 @@ export default function AppShell({
           onChange: (next) => setFolderTrusted(workspace.id, next),
         },
         onSave: async (text) => {
-          if (!isFolderTrusted(workspace.id)) return t("autoMemoryTrustHint");
-          const parsed = parseEditedNotes(text);
-          if (parsed.error) return parsed.error;
-          return (await saveProjectNotes(workspace.id, parsed.notes)) ? null : t("memorySaveFailed");
+          if (!(await isFolderTrusted(workspace.id))) return t("autoMemoryTrustHint");
+          return saveOver("project", projectNotes)(text);
         },
       };
 

@@ -24,6 +24,7 @@ const CHECKPOINT_LIMIT: i64 = 100;
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:get" => db_get);
     register!(registry, "db:set" => db_set);
+    register!(registry, "db:swap" => db_swap);
     register!(registry, "db:stats" => db_stats);
     register!(registry, "db:import" => db_import);
     register!(registry, "db:load-chats" => db_load_chats);
@@ -118,9 +119,21 @@ where
 
 async fn db_get(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = js_string(args.first());
-    let empty = json!({ "success": true, "value": null });
-    with_storage(&app, "db", empty, move |storage| {
+    // A closed database is reported, not read as a missing row, so nothing empty is written back over it.
+    with_storage(&app, "db", closed(), move |storage| {
         Ok(json!({ "success": true, "value": storage.get_value(&key)? }))
+    })
+    .await
+}
+
+/// Writes a value only while the row still holds the expected one (null: no row yet).
+async fn db_swap(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let key = js_string(args.first());
+    let expected = args.get(1).and_then(Value::as_str).map(str::to_owned);
+    let value = js_string(args.get(2));
+    with_storage(&app, "db", closed(), move |storage| {
+        let swapped = storage.swap_value(&key, expected.as_deref(), &value)?;
+        Ok(json!({ "success": true, "swapped": swapped }))
     })
     .await
 }

@@ -1925,8 +1925,10 @@ declare global {
           results?: ChatSearchHit[];
           error?: string;
         }>;
-        get: (key: string) => Promise<{ success: boolean; value?: string | null }>;
+        get: (key: string) => Promise<{ success: boolean; value?: string | null; error?: string }>;
         set: (key: string, value: string) => Promise<{ success: boolean }>;
+        /** Writes only while the row still holds `expected` (null: no row yet); `swapped` is false when it did not. */
+        swap: (key: string, expected: string | null, value: string) => Promise<{ success: boolean; swapped?: boolean; error?: string }>;
         importSessions: (sessions: unknown[]) => Promise<{ success: boolean; imported?: number }>;
         stats: () => Promise<{ success: boolean; stats?: StorageStats }>;
       };

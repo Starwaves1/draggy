@@ -49,6 +49,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
     reason: "the save_memory tool's answer to the model; the editor uses keys",
     literals: [
       "`A note holds at most ${MAX_NOTE_CHARS} characters. Shorten it.`",
+      "`A topic holds at most ${MAX_TOPIC_CHARS} characters.`",
       "`No note with id ${change.id} in this scope.`",
       "`This scope already holds ${MAX_NOTES_PER_SCOPE} notes. Remove one first.`",
       '"That looks like a secret. Notes must not hold passwords, keys or tokens."',

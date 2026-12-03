@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { loadSettings } from "../app/settings";
 import { findMemory } from "../project/memory";
 import {
@@ -8,7 +8,7 @@ import {
   USER_MEMORY_KEY,
   isFolderTrusted,
   loadAutoMemory,
-  loadUserNotes,
+  readNotes,
   trustedFolders,
 } from "../project/autoMemory";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
@@ -52,7 +52,7 @@ describe("memory editor states", () => {
       label: "Auto memory: you",
       path: "user",
       initial: "",
-      note: "Your notes live in this browser only.",
+      note: "One note per line.",
       placeholder: "No notes yet",
       onSave: async () => null,
     },
@@ -61,7 +61,7 @@ describe("memory editor states", () => {
   it("shows an empty auto memory tab with its placeholder and note", () => {
     render(<MemoryEditor tabs={tabs()} t={en} onClose={() => undefined} />);
     fireEvent.click(screen.getByRole("tab", { name: "Auto memory: you" }));
-    expect(screen.getByText("Your notes live in this browser only.")).toBeTruthy();
+    expect(screen.getByText("One note per line.")).toBeTruthy();
     expect(screen.getByPlaceholderText("No notes yet")).toBeTruthy();
   });
 
@@ -108,17 +108,17 @@ describe("auto memory keeps 1.x files and storage alone", () => {
     }
   });
 
-  it("reads corrupt browser storage as no notes and no trusted folders", () => {
+  it("reads corrupt browser storage as no notes and no trusted folders", async () => {
     localStorage.setItem(USER_MEMORY_KEY, "not a note at all\n<<garbage>>");
     localStorage.setItem(TRUSTED_FOLDERS_KEY, "{broken");
-    expect(loadUserNotes()).toEqual([]);
-    expect(trustedFolders()).toEqual([]);
-    expect(isFolderTrusted("ws1")).toBe(false);
+    expect((await readNotes("user")).notes).toEqual([]);
+    expect(await trustedFolders()).toEqual([]);
+    expect(await isFolderTrusted("ws1")).toBe(false);
   });
 });
 
 describe("memory editor trust switch", () => {
-  it("calls the trust change and shows the switch state", () => {
+  it("calls the trust change and shows the switch state", async () => {
     const changes: boolean[] = [];
     const tab: MemoryTab = {
       id: "auto-project",
@@ -129,7 +129,7 @@ describe("memory editor trust switch", () => {
       toggle: {
         label: en("autoMemoryTrust"),
         checked: false,
-        onChange: (next) => {
+        onChange: async (next) => {
           changes.push(next);
           return true;
         },
@@ -141,14 +141,14 @@ describe("memory editor trust switch", () => {
     expect(box.checked).toBe(false);
     fireEvent.click(box);
     expect(changes).toEqual([true]);
-    expect(box.checked).toBe(true);
+    await waitFor(() => expect(box.checked).toBe(true));
   });
 });
 
 describe("auto memory translations", () => {
-  it("has the browser-only warning and trust strings in every language", () => {
+  it("has the storage and trust strings in every language", () => {
     for (const lang of ["en", "fr", "es", "ru"] as const) {
-      for (const key of ["autoMemoryBrowserOnly", "autoMemoryTrust", "autoMemoryTrustHint", "autoMemoryOverflow", "savingMemory"]) {
+      for (const key of ["memoryNotLoaded", "memoryChangedMeanwhile", "autoMemoryTrust", "autoMemoryTrustHint", "autoMemoryOverflow", "savingMemory"]) {
         expect(translations[lang][key], `${lang}.${key}`).toBeTruthy();
       }
     }

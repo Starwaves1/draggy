@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_TOOLS, serialized } from "../tools/memory";
-import { setFolderTrusted, USER_MEMORY_KEY } from "../project/autoMemory";
+import { MEMORY_TOOLS } from "../tools/memory";
+import { serialized, setFolderTrusted, USER_MEMORY_KEY } from "../project/autoMemory";
 
 const tool = MEMORY_TOOLS[0];
 const store = new Map<string, string>();
@@ -86,7 +86,7 @@ describe("save_memory run", () => {
   });
 
   it("passes the chat id through when saving project notes in a trusted folder", async () => {
-    setFolderTrusted("ws1", true);
+    await setFolderTrusted("ws1", true);
     await tool.run({ scope: "project", action: "add", text: "Uses pnpm" }, ctx());
     expect(writes).toHaveLength(1);
     expect(writes[0][0]).toBe("ws1");
