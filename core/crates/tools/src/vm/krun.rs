@@ -19,7 +19,8 @@ use crate::spawn::{self, CancelToken, CaptureLimits, Child};
 const AGENT_PORT: u32 = 1100;
 /// The guest's relay connects here, and libkrun carries each connection to the host's proxy socket.
 const PROXY_PORT: u32 = 1101;
-const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
+/// A kept disk replays its journal after a crash: up to 17 s was measured on a busy host, so this leaves room.
+const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 /// The launcher's exit code when another VM holds the root disk's lock (`IN_USE` in app/sandbox/src/krun.rs).
 const IN_USE_EXIT: i32 = 75;
 /// Mounts the agent's share and runs it. It goes on the kernel command line, so it stays one short line.
