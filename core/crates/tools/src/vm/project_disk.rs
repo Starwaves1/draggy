@@ -98,7 +98,7 @@ impl ProjectDisk {
                 .map_err(|error| SandboxError::Boot(error.to_string()))?;
             let part = self.folder.join(format!(
                 "{}-{}.part",
-                std::process::id(),
+                crate::spawn::current_pid(),
                 NEXT_PART.fetch_add(1, Ordering::Relaxed)
             ));
             std::fs::write(&part, text).map_err(boot)?;
