@@ -217,7 +217,7 @@ function messageView(message: Message, assistantName: string): MessageView {
   const tail = (shown.tail ?? message.tail ?? []).map((next) => messageView(next, assistantName));
 
   return {
-    heading: headingOf(message, assistantName),
+    heading: headingOf(message, shown.metrics?.model || assistantName),
     role: message.role,
     ...body,
     alternates,
@@ -228,6 +228,7 @@ function messageView(message: Message, assistantName: string): MessageView {
 function transcriptView(session: ChatSession, options: TranscriptOptions): TranscriptView {
   const now = options.now ?? new Date();
   const lastAssistant = [...session.messages].reverse().find((message) => message.role === "assistant");
+  // Only for a reply that recorded no model of its own.
   const assistantName =
     lastAssistant?.metrics?.model || session.generation?.model || "Assistant";
 

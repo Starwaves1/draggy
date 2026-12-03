@@ -178,6 +178,45 @@ describe("chatToHtml", () => {
   });
 });
 
+describe("reply headings", () => {
+  const mixed = session({
+    generation: { model: "Picked now" },
+    messages: [
+      message({ id: "u1", role: "user", content: "first" }),
+      message({ id: "a1", role: "assistant", content: "one", metrics: { ...metrics, model: "Qwen 3 8B" } }),
+      message({ id: "a2", role: "assistant", content: "two" }),
+      message({ id: "u2", role: "user", content: "second" }),
+      message({ id: "a3", role: "assistant", content: "three", metrics: { ...metrics, model: "Claude Opus" } }),
+    ],
+  });
+
+  it("names the model that wrote each reply, and the last reply's model where none was recorded", () => {
+    const headings = chatToMarkdown(mixed, { now: at }).split("\n").filter((line) => line.startsWith("## "));
+    expect(headings).toEqual(["## You", "## Qwen 3 8B", "## Claude Opus", "## You", "## Claude Opus"]);
+    const html = chatToHtml(mixed, { now: at });
+    expect(html.match(/<h2>[^<]*<\/h2>/g)).toEqual([
+      "<h2>You</h2>", "<h2>Qwen 3 8B</h2>", "<h2>Claude Opus</h2>", "<h2>You</h2>", "<h2>Claude Opus</h2>",
+    ]);
+  });
+
+  it("names the model of the version shown", () => {
+    const versioned = session({
+      messages: [
+        message({
+          role: "assistant",
+          content: "",
+          currentVersionIndex: 0,
+          versions: [
+            { content: "old", metrics: { ...metrics, model: "Old model" } },
+            { content: "new", metrics: { ...metrics, model: "New model" } },
+          ] as Message["versions"],
+        }),
+      ],
+    });
+    expect(chatToMarkdown(versioned, { now: at })).toContain("## Old model\n");
+  });
+});
+
 describe("escapeHtml", () => {
   it("escapes the five characters that can open markup or end an attribute", () => {
     expect(escapeHtml(`&<>"'`)).toBe("&amp;&lt;&gt;&quot;&#39;");
