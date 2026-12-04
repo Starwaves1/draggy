@@ -29,7 +29,11 @@ libc = ctypes.CDLL(None, use_errno=True)
 # mounting, raw devices, tracing or file handles, so a command cannot undo or reach under a read-only mount.
 KEEP = (0, 1, 3, 4, 5, 6, 7, 8, 10, 18, 29, 31)
 PR_CAPBSET_DROP, PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, PR_SET_DUMPABLE = 24, 47, 4, 4
-MS_RDONLY, MS_NOSUID, MS_NODEV, MS_BIND, MS_REC, MS_PRIVATE, MNT_DETACH, CLONE_NEWNS = 1, 2, 4, 4096, 16384, 1 << 18, 2, 0x20000
+MS_RDONLY, MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_REMOUNT, MS_BIND, MS_REC, MS_PRIVATE = 1, 2, 4, 8, 32, 4096, 16384, 1 << 18
+MNT_DETACH, CLONE_NEWNS = 2, 0x20000
+# Kernel settings a command has no need to change, read-only in the view as container runtimes make them. Writable,
+# they would let a command set what the kernel starts by itself, outside the view, where the disks are.
+READ_ONLY_PROC = ("sys", "sysrq-trigger", "irq", "bus", "fs")
 FITRIM = 0xC0185879
 PIVOT_ROOT = {"x86_64": 155, "aarch64": 41}[os.uname().machine]
 
@@ -93,6 +97,12 @@ def devices():
         os.symlink(target, f"{ROOT}/dev/{name}")
 
 
+def read_only(path):
+    """Binds `path` onto itself read-only. Without SYS_ADMIN, no command can make it writable again."""
+    mount(path, path, None, flags=MS_BIND)
+    mount("none", path, None, flags=MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV)
+
+
 def build_view():
     """Builds the image with the layer on top at ROOT, in a mount namespace of this process's own. Init keeps the
     image, and this agent reads nothing from the layer while it has full rights."""
@@ -103,10 +113,18 @@ def build_view():
     for name in ("upper", "work"):
         os.makedirs(f"{LAYER}/{name}", exist_ok=True)
     mount("overlay", ROOT, "overlay", f"lowerdir=/,upperdir={LAYER}/upper,workdir={LAYER}/work", MS_NOSUID | MS_NODEV)
+    # Mounted now, so their device files can go: nothing the kernel starts later finds the disks either.
+    for disk in ("/dev/vda", LAYER_DEVICE):
+        os.unlink(disk)
     for name in ("proc", "sys", "dev", "mnt", "tmp"):
         mountpoint(f"{ROOT}/{name}")
     mount("proc", ROOT + "/proc", "proc", None, MS_NOSUID | MS_NODEV)
-    mount("/sys", ROOT + "/sys", None, flags=MS_BIND | MS_REC)
+    for name in READ_ONLY_PROC:
+        if os.path.exists(f"{ROOT}/proc/{name}"):
+            read_only(f"{ROOT}/proc/{name}")
+    view_only = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC
+    mount("sysfs", ROOT + "/sys", "sysfs", None, view_only)
+    mount("cgroup2", ROOT + "/sys/fs/cgroup", "cgroup2", None, view_only)
     devices()
     # Fresh, so the project's mount points are not the layer's either.
     mount("tmpfs", ROOT + "/mnt", "tmpfs", None, MS_NOSUID | MS_NODEV)
@@ -121,12 +139,17 @@ def enter_view():
     os.rmdir("/mnt/old")
 
 
-def drop_capabilities():
-    """Drops every capability outside KEEP for the agent and all it starts, and for programs the kernel starts."""
+def limit_helpers():
+    """Limits programs the kernel starts by itself to KEEP. Before the view, whose kernel settings are read-only."""
     keep = sum(1 << cap for cap in KEEP)
     for name in ("bset", "inheritable"):
         with open(f"/proc/sys/kernel/usermodehelper/{name}", "w") as limit:
             limit.write(f"{keep & 0xFFFFFFFF} {keep >> 32}")
+
+
+def drop_capabilities():
+    """Drops every capability outside KEEP for the agent and all it starts."""
+    keep = sum(1 << cap for cap in KEEP)
     with open("/proc/sys/kernel/cap_last_cap") as last:
         for cap in range(int(last.read()) + 1):
             if not keep >> cap & 1:
@@ -246,7 +269,9 @@ def forward(listener, port):
         threading.Thread(target=splice, args=(conn, port), daemon=True).start()
 
 
-def main():
+def start():
+    """Everything done with full rights: the mounts, the switch into the view and the drop."""
+    limit_helpers()
     layered = os.path.exists(LAYER_DEVICE)
     root = ROOT if layered else ""
     if layered:
@@ -260,6 +285,15 @@ def main():
     drop_capabilities()
     # Commands may not read this process's memory or reach its files through /proc.
     check(libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0), "not dumpable")
+
+
+def main():
+    try:
+        start()
+    except BaseException as error:
+        # A traceback imports modules, which after the switch come from the layer, so it is never printed here.
+        os.write(2, f"agent: {type(error).__name__}: {error}\n".encode())
+        os._exit(1)
     if sys.argv[2] != "0":
         # Bound before the agent answers, so the first command finds it.
         relay = socket.create_server(RELAY, backlog=128)
@@ -268,7 +302,11 @@ def main():
     listener.bind((socket.VMADDR_CID_ANY, int(sys.argv[1])))
     listener.listen(128)
     while True:
-        conn, _ = listener.accept()
+        conn, (peer, _) = listener.accept()
+        # The kernel sets the peer's address, so a command connecting from inside the guest cannot pass as the host.
+        if peer != socket.VMADDR_CID_HOST:
+            conn.close()
+            continue
         threading.Thread(target=serve, args=(conn,), daemon=True).start()
 
 

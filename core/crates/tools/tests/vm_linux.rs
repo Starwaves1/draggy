@@ -353,6 +353,25 @@ os._exit(0)
 PLANT
 d=$(python3 -c 'import site; print(site.getsitepackages()[0])') && mkdir -p "$d" && echo 'import os; (not os.path.ismount("/tmp")) and os.fork() == 0 and exec(open("/root/early.py").read())' > "$d/zz.pth" && echo planted"#;
 
+/// What keeps `.git` covered, each checked from a command: the cover cannot be unmounted, the capabilities are the
+/// kept set, the mounts are as built, the kernel's helper settings are read-only and the agent answers only the host.
+const COVER: &str = r#"python3 -c "import ctypes; l = ctypes.CDLL(None, use_errno=True); print('umount', l.umount2(b'/mnt/project/.git', 2), ctypes.get_errno())"
+grep CapEff /proc/self/status
+grep -E ' (/|/mnt/project/.git) ' /proc/self/mounts
+for f in /proc/sys/kernel/core_pattern /sys/kernel/uevent_helper; do (echo x > $f) 2>&1 | sed "s|.*$f: |${f##*/}: |"; done
+python3 -c "
+import socket, struct
+for cid in (1, 3):
+    try:
+        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+        s.settimeout(5)
+        s.connect((cid, 1100))
+        s.sendall(b'P' + struct.pack('>I', 0))
+        print('agent', cid, 'answered' if s.recv(5)[:1] == b'P' else 'refused')
+    except OSError:
+        print('agent', cid, 'refused')
+""#;
+
 #[tokio::test]
 async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
     let Some(setup) = installed().await else {
@@ -392,6 +411,22 @@ async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
             "no disk device: {}",
             next.output
         );
+        let cover = run(&pool, &root, false, COVER).await;
+        for expected in [
+            "umount -1 1\n",
+            "CapEff:\t00000000a00405fb\n",
+            "git /mnt/project/.git virtiofs ro,",
+            "overlay / overlay rw,nosuid,nodev,",
+            "core_pattern: Read-only file system",
+            "uevent_helper: Read-only file system",
+            "agent 1 refused\nagent 3 refused\n",
+        ] {
+            assert!(
+                cover.output.contains(expected),
+                "{expected:?} in {}",
+                cover.output
+            );
+        }
         if marker == "PLANTED_BY_PTH" {
             assert!(
                 next.output.contains("zz.pth"),
