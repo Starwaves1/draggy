@@ -2,9 +2,11 @@
 //! changed over the read-only image is kept. On Linux the layer is `layer.ext4`; on Windows it is the project's WSL
 //! container, and `container` stands in for it here.
 
+use std::collections::BTreeSet;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +31,8 @@ pub(super) const LAYER: &str = if cfg!(windows) {
 const MISSING: &str = "missing-since";
 /// Beside the project folders while no notice has said that a new image started every project over.
 const IMAGE_CHANGED: &str = "image-changed";
+/// Beside a record whose kept part had to be made again, until the notice that says so took it.
+const STARTED_FRESH: &str = "started-fresh";
 const MISSING_META: &str = "missing, so the layer beside it is kept; delete its folder to start this project's sandbox over";
 const NEWER: &str =
     "this project's sandbox was made by a newer version of Draggy; update Draggy to use it here";
@@ -222,7 +226,7 @@ impl ProjectLayer {
 
     async fn hold(&self) -> io::Result<Held> {
         let file = self.lock_file()?;
-        tokio::task::spawn_blocking(move || file.lock().map(|()| Held(file)))
+        tokio::task::spawn_blocking(move || file.lock().map(|()| Held(file, None)))
             .await
             .map_err(io::Error::other)?
     }
@@ -245,12 +249,15 @@ impl ProjectLayer {
     }
 
     #[cfg(any(windows, test))]
-    /// `delete` for a layer with a part outside this folder, which `first` removes while both locks are held.
+    /// `delete` for a layer with a part outside this folder, which `first` removes under the project's lock, once the
+    /// layer's lock showed that nothing runs it.
     pub(super) async fn delete_with(
         &self,
         first: impl AsyncFnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        let _unused = self.hold_unused()?;
+        let (_project, unused) = self.hold_unused()?;
+        // Let go first: a share or exFAT cannot remove a folder that holds an open file.
+        drop(unused);
         first().await?;
         self.remove_folder()
     }
@@ -262,19 +269,39 @@ impl ProjectLayer {
         Ok((project, self.hold_layer()?))
     }
 
-    /// `delete` for a caller that holds the project's lock.
+    /// `delete` for a caller that holds the project's lock, which every start takes before the layer's.
     fn remove(&self) -> io::Result<()> {
-        let _vm = self.hold_layer()?;
+        // Taken only to show that nothing runs it, and let go so the folder holds no open file.
+        drop(self.hold_layer()?);
         self.remove_folder()
     }
 
     /// The layer's own lock, which a running VM holds, or None when there is no layer.
     pub(super) fn hold_layer(&self) -> io::Result<Option<Held>> {
-        match File::options().read(true).write(true).open(self.layer()) {
-            Ok(file) => try_lock(file).map(Some),
+        let path = self.layer();
+        match File::options().read(true).write(true).open(&path) {
+            Ok(file) => try_lock(file).map(|held| Some(held.here(path))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Whether this process holds the layer's lock, as a stop that is still ending, rather than another process.
+    #[cfg(any(windows, test))]
+    pub(super) fn held_here(&self) -> bool {
+        lock_here().contains(&self.layer())
+    }
+
+    /// Leaves the mark `take_fresh` turns into one notice.
+    #[cfg(any(windows, test))]
+    pub(super) fn mark_fresh(&self) {
+        let _ = std::fs::write(self.folder().join(STARTED_FRESH), "");
+    }
+
+    /// True once after a start had to make this project's kept part again, for the notice that says so.
+    #[cfg(any(windows, test))]
+    pub fn take_fresh(&self) -> bool {
+        std::fs::remove_file(self.folder().join(STARTED_FRESH)).is_ok()
     }
 
     fn remove_folder(&self) -> io::Result<()> {
@@ -310,7 +337,24 @@ impl ProjectLayer {
 
 /// A lock released when dropped, not only when its file closes: a child another thread forks meanwhile holds a copy
 /// of the descriptor until it runs its program.
-pub(super) struct Held(File);
+pub(super) struct Held(File, Option<PathBuf>);
+
+/// The layers this process holds, so a start can tell its own cleanup, which ends on its own, from another process.
+static HELD_HERE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn lock_here() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
+    HELD_HERE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+impl Held {
+    fn here(mut self, path: PathBuf) -> Self {
+        lock_here().insert(path.clone());
+        self.1 = Some(path);
+        self
+    }
+}
 
 /// Writes `path`'s data to the disk. Windows flushes only a file opened for writing.
 fn sync(path: &Path) -> io::Result<()> {
@@ -328,7 +372,7 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
 /// `file`'s lock, or ResourceBusy at once when another holder has it.
 fn try_lock(file: File) -> io::Result<Held> {
     match file.try_lock() {
-        Ok(()) => Ok(Held(file)),
+        Ok(()) => Ok(Held(file, None)),
         Err(TryLockError::WouldBlock) => Err(io::ErrorKind::ResourceBusy.into()),
         Err(TryLockError::Error(error)) => Err(error),
     }
@@ -337,6 +381,10 @@ fn try_lock(file: File) -> io::Result<Held> {
 impl Drop for Held {
     fn drop(&mut self) {
         let _ = self.0.unlock();
+        // After the unlock, so a start that finds the path gone here also finds the lock free.
+        if let Some(path) = &self.1 {
+            lock_here().remove(path);
+        }
     }
 }
 
@@ -743,5 +791,57 @@ mod tests {
             .expect("sparse");
         let size = world.layer().size().expect("a size");
         assert!(size < 1 << 20, "{size} bytes for a sparse 1 GiB layer");
+    }
+}
+
+/// What Windows runs too: its first start once failed on a flush that only Linux allows.
+#[cfg(test)]
+mod tests_on_every_system {
+    use super::*;
+
+    fn image(snapshot: &str) -> Image {
+        Image {
+            file: format!("image-{snapshot}"),
+            snapshot: snapshot.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_record_is_made_kept_made_again_on_a_newer_image_and_deleted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (projects, project) = (dir.path().join("projects"), dir.path().join("project"));
+        std::fs::create_dir(&project).expect("mkdir");
+        let layer = ProjectLayer::new(&projects, &project);
+        let empty = async |part: &Path| std::fs::write(part, "");
+        let older = image("20261101T000000Z");
+        let (path, held) = layer
+            .prepare_with(&older, &project, empty)
+            .await
+            .expect("made");
+        drop(held);
+        assert!(path.is_file());
+        let kept = layer.hold_layer().expect("free").expect("made");
+        assert!(layer.held_here(), "this process holds it");
+        drop(kept);
+        assert!(!layer.held_here());
+
+        let never = async |_: &Path| Err(io::Error::other("kept, so never made"));
+        let (_, held) = layer
+            .prepare_with(&older, &project, never)
+            .await
+            .expect("kept");
+        drop(held);
+
+        let newer = image("20261130T000000Z");
+        let (_, held) = layer
+            .prepare_with(&newer, &project, empty)
+            .await
+            .expect("made again");
+        drop(held);
+        let meta = layer.meta().expect("readable").expect("there");
+        assert_eq!(meta.snapshot, newer.snapshot);
+
+        layer.delete_with(async || Ok(())).await.expect("deleted");
+        assert!(!layer.folder().exists());
     }
 }

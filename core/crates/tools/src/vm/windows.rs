@@ -302,21 +302,23 @@ impl Setup {
         Ok(())
     }
 
-    /// Removes containers left by a Draggy process that is gone, such as one that crashed, and kept containers their
-    /// project's record no longer names, as after a reset, a new image or 30 days missing.
+    /// Removes containers left by a Draggy process that is gone, such as one that crashed, and this data folder's kept
+    /// containers that their project's record no longer names, as after a reset, a new image or 30 days missing. Stops
+    /// the others that run with no process holding them, as after a crash.
     pub async fn sweep_runs(&self) {
         let args = ["list", "--all", "--format", "json"];
         let listed = match self.wslc_call(&args, wslc::ANSWER).await {
             Ok(listed) if listed.success => listed,
             _ => return,
         };
-        for name in listed_names(&listed.stdout) {
-            let Some((key, created)) = wslc::parse_kept_name(&name) else {
+        let owner = wslc::owner_prefix(&self.projects());
+        for (name, running) in listed_names(&listed.stdout) {
+            let Some((key, created)) = wslc::parse_kept_name(&name, &owner) else {
                 continue;
             };
             let layer = ProjectLayer::with_key(&self.projects(), key);
             // Both locks, so no process makes, runs or deletes it meanwhile.
-            let Ok(_unused) = layer.hold_unused() else {
+            let Ok((_project, _container)) = layer.hold_unused() else {
                 continue;
             };
             let named = match layer.meta() {
@@ -325,12 +327,13 @@ impl Setup {
                 Ok(None) => layer.layer().exists(),
                 Err(_) => true,
             };
-            if !named {
-                tracing::info!(target: "tools.vm", %name, "container of a deleted project record removed");
-                let _ = self
-                    .wslc_call(&["remove", "--force", &name], wslc::ANSWER)
-                    .await;
-            }
+            let args: &[&str] = match (named, running) {
+                (false, _) => &["remove", "--force", &name],
+                (true, true) => &["stop", "-t", "0", &name],
+                (true, false) => continue,
+            };
+            tracing::info!(target: "tools.vm", %name, args = args[0], "kept container no process holds");
+            let _ = self.wslc_call(args, wslc::ANSWER).await;
         }
         let names = container_names(&listed.stdout);
         if names.is_empty() {
@@ -379,6 +382,12 @@ impl Setup {
     /// True once after a sweep started every project over for a new image, so one notice says so.
     pub fn take_image_notice(&self) -> bool {
         layer::take_image_notice(&self.projects())
+    }
+
+    /// True once after `project`'s container had to be made again, as when its settings changed or it was gone, so
+    /// one notice says so.
+    pub fn take_fresh_notice(&self, project: &Path) -> bool {
+        ProjectLayer::new(&self.projects(), project).take_fresh()
     }
 
     /// The bytes `project`'s kept container wrote over the image, or None when it has none.
@@ -502,12 +511,21 @@ fn install_failure(code: Option<i32>, said: &str) -> String {
 }
 
 /// Every container name in `wslc list --format json` output, one object per line.
-fn listed_names(listed: &str) -> Vec<String> {
+/// Each listed container's names, with whether it runs.
+fn listed_names(listed: &str) -> Vec<(String, bool)> {
     listed
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|row| row["Names"].as_str().map(str::to_owned))
-        .flat_map(|names| names.split(',').map(str::to_owned).collect::<Vec<_>>())
+        .filter_map(|row| {
+            let running = row["State"].as_str() == Some("running");
+            Some((row["Names"].as_str()?.to_owned(), running))
+        })
+        .flat_map(|(names, running)| {
+            names
+                .split(',')
+                .map(|name| (name.to_owned(), running))
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -515,7 +533,7 @@ fn listed_names(listed: &str) -> Vec<String> {
 fn container_names(listed: &str) -> Vec<(String, u32)> {
     listed_names(listed)
         .into_iter()
-        .filter_map(|name| {
+        .filter_map(|(name, _)| {
             let mut parts = name.strip_prefix("draggy-")?.split('-');
             let pid = parts.next()?.parse().ok()?;
             let _: u32 = parts.next()?.parse().ok()?;
@@ -907,33 +925,38 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn containers_their_project_record_does_not_name_are_swept() {
+    async fn only_this_data_folders_containers_are_swept_and_those_no_process_holds_are_stopped() {
         let machine = fake::Machine::new();
         let ours = spawn::current_pid();
-        let names = [
-            "draggy-project-aaaa-5",
-            "draggy-project-aaaa-4",
-            "draggy-project-bbbb-1",
-            "draggy-project-cccc-1",
-            "draggy-project-dddd-8",
+        let projects = machine.path("projects");
+        std::fs::create_dir_all(&projects).expect("mkdir");
+        let own = wslc::owner_prefix(&projects);
+        let other = wslc::owner_prefix(&machine.path("another-profile"));
+        let rows = [
+            (format!("{own}aaaa-5"), "running"),
+            (format!("{own}aaaa-4"), "exited"),
+            (format!("{own}bbbb-1"), "exited"),
+            (format!("{own}cccc-1"), "running"),
+            (format!("{own}dddd-8"), "running"),
+            (format!("{other}aaaa-4"), "running"),
+            ("draggy-project-aaaa-4".to_string(), "running"),
         ]
-        .map(|name| format!(r#"'{{"Names":"{name}"}}'"#))
+        .map(|(name, state)| format!(r#"'{{"Names":"{name}","State":"{state}"}}'"#))
         .join(" ");
         machine.program(
             "wsl/wslc.exe",
-            &format!(r#"[ "$1" = list ] && printf '%s\n' {names}; exit 0"#),
+            &format!(r#"[ "$1" = list ] && printf '%s\n' {rows}; exit 0"#),
         );
         machine.program(
             "system/WindowsPowerShell/v1.0/powershell.exe",
             &format!("echo {ours}"),
         );
-        let projects = machine.path("projects");
         let meta = |created: u64| {
             format!(r#"{{"path":"/gone","image":"i","snapshot":"s","created":{created}}}"#)
         };
         record(&projects, "aaaa", &meta(5));
         record(&projects, "cccc", "{ damaged");
-        record(&projects, "dddd", &meta(9));
+        record(&projects, "dddd", &meta(8));
         let running = std::fs::File::options()
             .read(true)
             .write(true)
@@ -942,13 +965,23 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         running.try_lock().expect("another process runs it");
         machine.setup().sweep_runs().await;
         let wslc = machine.path("wsl/wslc.exe");
-        let removed: Vec<String> = machine
-            .calls()
-            .lines()
-            .filter_map(|line| line.strip_prefix(&format!("{} remove --force ", wslc.display())))
-            .map(str::to_owned)
-            .collect();
-        assert_eq!(removed, ["draggy-project-aaaa-4", "draggy-project-bbbb-1"]);
+        let calls = machine.calls();
+        let called = |verb: &str| -> Vec<String> {
+            calls
+                .lines()
+                .filter_map(|line| line.strip_prefix(&format!("{} {verb} ", wslc.display())))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(
+            called("remove --force"),
+            [format!("{own}aaaa-4"), format!("{own}bbbb-1")]
+        );
+        // Stopping deletes nothing, so a container whose record cannot be read is stopped too.
+        assert_eq!(
+            called("stop -t 0"),
+            [format!("{own}aaaa-5"), format!("{own}cccc-1")]
+        );
     }
 
     #[cfg(unix)]
@@ -960,7 +993,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         let project = machine.path("project");
         std::fs::create_dir(&project).expect("mkdir");
         let kept = setup.config(vm(project.clone())).kept.expect("kept");
-        let (name, held) = wslc::open_kept(&kept, &project).await.expect("opened");
+        let (name, held, _) = wslc::open_kept(&kept, &project).await.expect("opened");
         let pool = Arc::clone(&setup).pool();
         let error = setup.reset(&pool, &project).await.expect_err("in use");
         assert!(matches!(error, SandboxError::InUse), "{error}");
@@ -984,7 +1017,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         std::fs::create_dir(&project).expect("mkdir");
         assert_eq!(setup.disk_size(&project).await, None, "no container yet");
         let kept = setup.config(vm(project.clone())).kept.expect("kept");
-        let (name, _held) = wslc::open_kept(&kept, &project).await.expect("opened");
+        let (name, _held, _) = wslc::open_kept(&kept, &project).await.expect("opened");
         assert_eq!(setup.disk_size(&project).await, Some(98_137_220));
         assert!(
             machine
