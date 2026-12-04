@@ -55,8 +55,10 @@ extern "C" {
 
 /// Exit code when another VM has the root disk open; core reads it as `SandboxError::InUse`.
 pub const IN_USE: i32 = 75;
-/// How long a held disk is retried before the launcher gives up with `IN_USE`.
-const LOCK_WAIT: Duration = Duration::from_secs(2);
+/// How long a disk is retried while its lock holder is exiting, as a VM killed a moment ago.
+const DYING_WAIT: Duration = Duration::from_secs(30);
+/// How long a disk is retried when `/proc/locks` does not name its holder, as on some network file systems.
+const UNKNOWN_WAIT: Duration = Duration::from_secs(2);
 
 /// Why the VM did not start.
 #[derive(Debug)]
@@ -88,18 +90,77 @@ pub fn lock_disk(path: &Path, read_only: bool) -> Result<File, Failure> {
         } else {
             file.try_lock()
         };
-        match locked {
+        let wait = match locked {
             Ok(()) => return Ok(file),
-            // A VM whose boot was abandoned is killed, and its lock goes a moment later, as it exits.
-            Err(TryLockError::WouldBlock) if waited.elapsed() < LOCK_WAIT => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(TryLockError::WouldBlock) => return Err(Failure::InUse),
+            Err(TryLockError::WouldBlock) => match holder(&file) {
+                Holder::Alive => Duration::ZERO,
+                // A VM whose boot was abandoned is killed, and its lock goes once it has exited.
+                Holder::Exiting => DYING_WAIT,
+                Holder::Unknown => UNKNOWN_WAIT,
+            },
             Err(TryLockError::Error(error)) => {
                 return Err(format!("locking {}: {error}", path.display()).into())
             }
+        };
+        if waited.elapsed() >= wait {
+            return Err(Failure::InUse);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What holds a lock another process has on a file.
+#[derive(Debug, PartialEq)]
+enum Holder {
+    Alive,
+    Exiting,
+    /// `/proc/locks` names no holder this process can see.
+    Unknown,
+}
+
+/// Finds the holders of `file`'s flock in `/proc/locks`. Alive if any is, so a shared lock with one live reader counts.
+fn holder(file: &File) -> Holder {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(meta), Ok(locks)) = (file.metadata(), std::fs::read_to_string("/proc/locks")) else {
+        return Holder::Unknown;
+    };
+    let dev = meta.dev();
+    let (major, minor) = (
+        ((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff),
+        (dev & 0xff) | ((dev >> 12) & !0xff),
+    );
+    let inode = format!("{major:02x}:{minor:02x}:{}", meta.ino());
+    let mut found = Holder::Unknown;
+    for line in locks.lines() {
+        // A waiter's line has "->" in its second field; only holders count.
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.get(1) != Some(&"FLOCK") || fields.get(5) != Some(&inode.as_str()) {
+            continue;
+        }
+        match fields
+            .get(4)
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .map(exiting)
+        {
+            Some(false) => return Holder::Alive,
+            Some(true) => found = Holder::Exiting,
+            None => {}
         }
     }
+    found
+}
+
+/// Whether process `pid` is exiting or gone: a zombie, or flagged `PF_EXITING` in `/proc/<pid>/stat`.
+fn exiting(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    // The command name may hold spaces and parentheses, so the fields start after the last ')'.
+    let fields: Vec<&str> = stat
+        .rsplit_once(')')
+        .map_or(Vec::new(), |(_, rest)| rest.split_whitespace().collect());
+    let flags = fields.get(6).and_then(|flags| flags.parse::<u64>().ok());
+    matches!(fields.first(), Some(&"Z" | &"X")) || flags.is_some_and(|flags| flags & 0x4 != 0)
 }
 
 fn last_dl_error() -> String {
@@ -371,7 +432,8 @@ mod tests {
         let writer = lock_disk(&disk, false).expect("locks");
         assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
         assert!(matches!(lock_disk(&disk, true), Err(Failure::InUse)));
-        drop(writer);
+        // Unlocked, not only closed: a child forked by a test beside may still hold a copy of the descriptor.
+        writer.unlock().expect("unlocks");
         let reader = lock_disk(&disk, true).expect("reads");
         lock_disk(&disk, true).expect("a second reader");
         assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
@@ -400,6 +462,28 @@ mod tests {
         assert_eq!(access_mode(&lock_disk(&disk, false).expect("locks")), 0o2);
         assert_eq!(access_mode(&lock_disk(&disk, true).expect("locks")), 0o0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_holder_is_alive_and_a_zombie_is_exiting() {
+        let dir = std::env::temp_dir().join(format!("draggy-holder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let disk = dir.join("disk.ext4");
+        std::fs::write(&disk, "").expect("writes");
+        let held = lock_disk(&disk, false).expect("locks");
+        let other = File::open(&disk).expect("opens");
+        assert_eq!(holder(&other), Holder::Alive);
+        held.unlock().expect("unlocks");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(!exiting(std::process::id()));
+        let child = std::process::Command::new("true").spawn().expect("true");
+        // Not reaped, so it stays a zombie.
+        while !exiting(child.id()) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut child = child;
+        child.wait().expect("reaps");
     }
 
     #[test]
