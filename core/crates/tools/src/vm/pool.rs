@@ -122,34 +122,38 @@ where
     }
 
     /// Boots the slot's VM once. With one VM per project, the one the project had before, retired or idle, must have
-    /// stopped first.
-    async fn vm<'a>(&self, busy: &'a Busy<B>, project: &Path) -> Result<&'a B, SandboxError> {
-        let running = busy
-            .slot
-            .vm
-            .get_or_try_init(|| async {
-                let turn = if B::ONE_PER_PROJECT {
-                    let turn = self.turn(project).lock_owned();
-                    Some(
-                        tokio::time::timeout(self.stop_wait, turn)
-                            .await
-                            .map_err(|_| self.not_stopped())?,
-                    )
-                } else {
-                    None
-                };
-                let config = (self.config)(VmConfig {
-                    project: project.to_path_buf(),
-                    network: busy.slot.network,
-                    vcpus: vcpus(),
-                    ram_mib: RAM_MIB,
-                });
-                tracing::info!(target: "tools.vm", network = busy.slot.network, "vm starting");
-                let vm = B::start(config).await?;
-                Ok(Running { vm, turn })
-            })
-            .await?;
-        Ok(&running.vm)
+    /// stopped first. None when `cancel` came first; the boot is dropped then, which kills a launcher it started.
+    async fn vm<'a>(
+        &self,
+        busy: &'a Busy<B>,
+        project: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Option<&'a B>, SandboxError> {
+        let boot = busy.slot.vm.get_or_try_init(|| async {
+            let turn = if B::ONE_PER_PROJECT {
+                let turn = self.turn(project).lock_owned();
+                Some(
+                    tokio::time::timeout(self.stop_wait, turn)
+                        .await
+                        .map_err(|_| self.not_stopped())?,
+                )
+            } else {
+                None
+            };
+            let config = (self.config)(VmConfig {
+                project: project.to_path_buf(),
+                network: busy.slot.network,
+                vcpus: vcpus(),
+                ram_mib: RAM_MIB,
+            });
+            tracing::info!(target: "tools.vm", network = busy.slot.network, "vm starting");
+            let vm = B::start(config).await?;
+            Ok(Running { vm, turn })
+        });
+        tokio::select! {
+            running = boot => running.map(|running| Some(&running.vm)),
+            () = cancel.cancelled() => Ok(None),
+        }
     }
 
     fn not_stopped(&self) -> SandboxError {
@@ -162,7 +166,9 @@ where
     /// Starts the project's VM if it is not running, so the first command does not wait for the boot.
     pub async fn prepare(&self, project: &Path, network: bool) -> Result<(), SandboxError> {
         let busy = self.take(project, network);
-        self.vm(&busy, project).await.map(|_| ())
+        self.vm(&busy, project, &CancelToken::new())
+            .await
+            .map(|_| ())
     }
 
     /// Runs one command in the project's VM, starting it first when needed.
@@ -175,7 +181,14 @@ where
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
-        let vm = self.vm(&busy, project).await?;
+        let Some(vm) = self.vm(&busy, project, cancel).await? else {
+            return Ok(ExecOutput {
+                exit: None,
+                cancelled: true,
+                stdout: Default::default(),
+                stderr: Default::default(),
+            });
+        };
         let result = vm.exec(request, cancel, limits).await;
         if let Err(SandboxError::Agent(_)) = &result {
             self.retire(project, &busy.slot);
@@ -298,6 +311,8 @@ mod tests {
         overlapped: std::sync::atomic::AtomicBool,
         /// Makes every stop hang, as a VM whose process never ends.
         stuck: std::sync::atomic::AtomicBool,
+        /// Makes every boot hang, as a guest that never answers.
+        slow_boot: std::sync::atomic::AtomicBool,
     }
 
     /// Answers every run at once, or after a cancel when the command is `hang`.
@@ -314,6 +329,10 @@ mod tests {
             log.networks.lock().expect("log").push(network);
             if log.alive.fetch_add(1, Ordering::SeqCst) > 0 {
                 log.overlapped.store(true, Ordering::SeqCst);
+            }
+            if log.slow_boot.load(Ordering::SeqCst) {
+                log.alive.fetch_sub(1, Ordering::SeqCst);
+                std::future::pending::<()>().await;
             }
             Ok(Self { log })
         }
@@ -580,6 +599,71 @@ mod tests {
             1,
             "no second VM on its disk"
         );
+    }
+
+    /// Runs `command` in `project` and cancels it after `after`, as Stop or a command's time limit does.
+    async fn cancelled_after(
+        pool: &Arc<Pool<Fake>>,
+        project: &'static str,
+        network: bool,
+        after: Duration,
+    ) -> Result<ExecOutput, SandboxError> {
+        let cancel = CancelToken::new();
+        let timer = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            timer.cancel();
+        });
+        pool.exec(
+            Path::new(project),
+            network,
+            &run("true"),
+            &cancel,
+            CaptureLimits::unbounded(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn runs_waiting_for_the_old_vm_end_when_cancelled() {
+        let (pool, log) = waiting(IDLE_STOP, Duration::from_secs(30));
+        pool.prepare(Path::new("/p"), false).await.expect("starts");
+        log.stuck.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        // Three at once on the other network setting: each waits for the old VM, which never stops.
+        let waits: Vec<_> = (0..3)
+            .map(|_| {
+                let pool = pool.clone();
+                tokio::spawn(async move {
+                    cancelled_after(&pool, "/p", true, Duration::from_millis(200)).await
+                })
+            })
+            .collect();
+        for wait in waits {
+            assert!(wait.await.expect("joins").expect("not an error").cancelled);
+        }
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_secs(3), "{waited:?}");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 1, "no second VM");
+    }
+
+    #[tokio::test]
+    async fn a_boot_that_hangs_ends_when_its_run_is_cancelled() {
+        let (pool, log) = pool(IDLE_STOP);
+        log.slow_boot.store(true, Ordering::SeqCst);
+        let output = tokio::time::timeout(
+            Duration::from_secs(3),
+            cancelled_after(&pool, "/p", false, Duration::from_millis(200)),
+        )
+        .await
+        .expect("the cancel ends the wait")
+        .expect("not an error");
+        assert!(output.cancelled && output.exit.is_none());
+        log.slow_boot.store(false, Ordering::SeqCst);
+        pool.prepare(Path::new("/p"), false)
+            .await
+            .expect("the next run boots");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
