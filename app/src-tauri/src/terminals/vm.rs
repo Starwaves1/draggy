@@ -67,8 +67,12 @@ mod host {
             #[cfg(windows)]
             let setup = {
                 let _ = resource_dir;
-                let setup = Arc::new(Setup::new(data_dir.join("sandbox").join("wsl")));
-                // Containers a crashed run left behind; the first boot does not wait for it.
+                // Chats without a project get a container removed at stop, as on Linux.
+                let setup = Setup::new(data_dir.join("sandbox").join("wsl"))
+                    .with_throwaway(data_dir.join("chats"));
+                setup.sweep_projects();
+                let setup = Arc::new(setup);
+                // Containers a crashed run or a deleted project record left behind; the first boot does not wait for it.
                 let sweeping = Arc::clone(&setup);
                 tokio::spawn(async move { sweeping.sweep_runs().await });
                 setup
@@ -214,17 +218,12 @@ mod host {
         }
     }
 
-    /// Stops a removed project's VM and deletes its kept layer. Windows containers are not kept per project yet.
+    /// Stops a removed project's VM and deletes what its sandbox kept.
     pub async fn forget(data_dir: &Path, resource_dir: Option<&Path>, root: &Path) {
-        #[cfg(target_os = "linux")]
-        {
-            let vms = vms(data_dir, resource_dir);
-            if let Err(error) = vms.setup.reset(&vms.pool, root).await {
-                tracing::warn!(target: "tools.vm", %error, "the removed project's sandbox layer was kept");
-            }
+        let vms = vms(data_dir, resource_dir);
+        if let Err(error) = vms.setup.reset(&vms.pool, root).await {
+            tracing::warn!(target: "tools.vm", %error, "the removed project's sandbox was kept");
         }
-        #[cfg(windows)]
-        let _ = (data_dir, resource_dir, root);
     }
 
     pub fn cancel(run_id: &str) -> bool {

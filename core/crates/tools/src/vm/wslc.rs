@@ -1,5 +1,7 @@
 //! The Windows backend: a WSL container from the sandbox image, driven by WSL's `wslc` CLI, one `wslc exec` per run.
 //! It has no network device; network on adds `relay.py`, which carries guest 127.0.0.1:3128 to `proxy::serve`.
+//! A project keeps its container, stopped between uses, so what commands installed stays; the image stays its
+//! read-only base. Nothing in the container has more rights than a command: WSL's runtime makes the mounts outside it.
 
 use std::ffi::OsStr;
 use std::io;
@@ -13,6 +15,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::git_guard::{self, GitShare};
+use super::layer::{Held, Image, ProjectLayer};
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
     ExecOutput, ExecRequest, GUEST_PROJECT, LiveStream, PROXY_ENV, Sandbox, SandboxError, VmConfig,
@@ -39,6 +42,12 @@ const RUN: &str = r#"c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
 /// Kills every process that carries the run's mark, again until none is left, because a dying shell may fork.
 /// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
 const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
+/// Names a project's kept container; the rest is its project's key and when its record was made.
+const KEPT_PREFIX: &str = "draggy-project-";
+/// A hash of the settings a kept container was made with, so one made otherwise is made anew.
+const SPEC_LABEL: &str = "draggy.spec";
+/// How long a start waits for its project's lock, which a dropped start holds until its stop ends (0.3 s measured).
+const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
 
 /// %ProgramFiles%\WSL, where WSL 3 installs `wsl.exe` and `wslc.exe`.
 pub fn wsl_dir() -> PathBuf {
@@ -69,6 +78,15 @@ pub struct WslcConfig {
     pub vm: VmConfig,
     /// The imported sandbox image, for example `draggy-sandbox:trixie`.
     pub image: String,
+    /// The project's kept container, or None for one removed at stop, as for a chat without a project.
+    pub kept: Option<Kept>,
+}
+
+/// Where a project's kept container is recorded, and the image it is made on now.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    pub layer: ProjectLayer,
+    pub image: Image,
 }
 
 impl AsRef<VmConfig> for WslcConfig {
@@ -86,23 +104,36 @@ pub struct WslcSandbox {
     relay_pid: Arc<AtomicU32>,
     /// Holds a worktree's pointer copy while the container has it mounted.
     _pointer: Option<HostDir>,
+    /// A kept container's lock, held while it runs; None for a container removed at stop.
+    kept: Option<Held>,
 }
 
 impl Sandbox for WslcSandbox {
     type Config = WslcConfig;
+    const ONE_PER_PROJECT: bool = true;
 
     async fn start(config: WslcConfig) -> Result<Self, SandboxError> {
         let boot = |error: io::Error| SandboxError::Boot(error.to_string());
-        let name = format!(
-            "draggy-{}-{}",
-            spawn::current_pid(),
-            NEXT_VM.fetch_add(1, Ordering::Relaxed)
-        );
+        let (name, kept, pointer_dir) = match &config.kept {
+            Some(kept) => {
+                let (name, held) = open_kept(kept, &config.vm.project).await?;
+                (name, Some(held), kept.layer.folder().join("pointer"))
+            }
+            None => {
+                let name = format!(
+                    "draggy-{}-{}",
+                    spawn::current_pid(),
+                    NEXT_VM.fetch_add(1, Ordering::Relaxed)
+                );
+                let dir = std::env::temp_dir().join(&name);
+                (name, None, dir)
+            }
+        };
         let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
         let pointer = match git.as_ref().and_then(|git| git.worktree.as_deref()) {
             Some(inner) => {
                 let text = format!("gitdir: {}\n", guest_path(GUEST_GIT, inner));
-                Some(HostDir::with_pointer(&name, &text).map_err(boot)?)
+                Some(HostDir::with_pointer(pointer_dir, &text).map_err(boot)?)
             }
             None => None,
         };
@@ -114,22 +145,29 @@ impl Sandbox for WslcSandbox {
             }
             None => Vec::new(),
         };
-        let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
-        // Until `Self` owns the name, a boot dropped by Stop or a time limit removes what `wslc run` may have started.
+        // Until `Self` owns the name, a boot dropped by Stop or a time limit ends what wslc may have started.
         let mut started = RunGuard {
-            args: Some(remove_args(&name)),
+            args: Some(end_args(&name, kept.is_some())),
+            held: kept,
         };
-        let output = call(WSLC.as_path(), &args, ANSWER)
-            .await
-            .map_err(SandboxError::Boot)?;
-        if !output.status.success() {
-            // A failed `wslc run` can still leave the container running.
-            started.args = None;
-            let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
-            return Err(SandboxError::Boot(failure(&output.stderr)));
+        if started.held.is_some() {
+            let args = create_args(&name, &config, &volumes)?;
+            open_container(WSLC.as_path(), &name, &args).await?;
+        } else {
+            let args = start_args(&name, &config, &volumes)?;
+            let output = call(WSLC.as_path(), &args, ANSWER)
+                .await
+                .map_err(SandboxError::Boot)?;
+            if !output.status.success() {
+                // A failed `wslc run` can still leave the container running.
+                started.args = None;
+                let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
+                return Err(SandboxError::Boot(failure(&output.stderr)));
+            }
         }
         started.args = None;
+        let kept = started.held.take();
         let mut sandbox = Self {
             name,
             runs: AtomicU32::new(0),
@@ -137,6 +175,7 @@ impl Sandbox for WslcSandbox {
             relay: None,
             relay_pid: Arc::new(AtomicU32::new(0)),
             _pointer: pointer,
+            kept,
         };
         if config.vm.network {
             let relay = start_relay(&sandbox.name)
@@ -162,6 +201,7 @@ impl Sandbox for WslcSandbox {
         // Killing wslc leaves the run going in the container, so a dropped exec kills it there.
         let mut guard = RunGuard {
             args: Some(kill_args(&self.name, &run)),
+            held: None,
         };
         if let Some(mut stdin) = child.stdin.take() {
             let command = request.command.clone();
@@ -213,7 +253,8 @@ impl Sandbox for WslcSandbox {
             relay.abort();
             let _ = relay.await;
         }
-        let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&self.name), |_| {}).await;
+        let end = end_args(&self.name, self.kept.is_some());
+        let _ = spawn::exec_hidden(WSLC.as_path(), &end, |_| {}).await;
     }
 }
 
@@ -234,19 +275,19 @@ impl Drop for WslcSandbox {
         if let Some(relay) = &self.relay {
             relay.abort();
         }
-        // A dropped sandbox stands in for a cancelled task; the container is not our child, so remove it by name.
+        // A dropped sandbox stands in for a cancelled task; the container is not our child, so end it by name.
         if !self.stopped {
-            detach(remove_args(&self.name));
+            detach(end_args(&self.name, self.kept.is_some()), self.kept.take());
         }
     }
 }
 
-/// A folder of ours in the user's temp folder, removed when dropped.
+/// A folder of ours holding a worktree's pointer copy, removed when dropped.
 struct HostDir(PathBuf);
 
 impl HostDir {
-    fn with_pointer(name: &str, pointer: &str) -> io::Result<Self> {
-        let dir = Self(std::env::temp_dir().join(name));
+    fn with_pointer(dir: PathBuf, pointer: &str) -> io::Result<Self> {
+        let dir = Self(dir);
         std::fs::create_dir_all(&dir.0)?;
         std::fs::write(dir.pointer(), pointer)?;
         Ok(dir)
@@ -267,14 +308,100 @@ impl Drop for HostDir {
 /// container whose start was dropped.
 struct RunGuard {
     args: Option<Vec<String>>,
+    /// A kept container's lock, let go only once the stop ended, so the next start never races it.
+    held: Option<Held>,
 }
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
         if let Some(args) = self.args.take() {
-            detach(args);
+            detach(args, self.held.take());
         }
     }
+}
+
+/// Takes `project`'s kept container for this process: its record is made or made anew as on Linux, and its lock is
+/// taken before the project's lock is let go, so no other process can delete it meanwhile. InUse when another has it.
+pub(super) async fn open_kept(kept: &Kept, project: &Path) -> Result<(String, Held), SandboxError> {
+    let mark = async |part: &Path| {
+        std::fs::write(part, "")?;
+        // A new record never takes over a container that an earlier one made in the same second left behind.
+        if let Ok(Some(meta)) = kept.layer.meta() {
+            let name = kept_name(&kept.layer, meta.created);
+            let _ = call(WSLC.as_path(), &remove_args(&name), ANSWER).await;
+        }
+        Ok(())
+    };
+    let (_, _project_lock) = kept.layer.prepare_with(&kept.image, project, mark).await?;
+    let boot = |error: io::Error| SandboxError::Boot(error.to_string());
+    let asked = std::time::Instant::now();
+    let held = loop {
+        match kept.layer.hold_layer() {
+            Ok(Some(held)) => break held,
+            Ok(None) => {
+                return Err(SandboxError::Boot(
+                    "the project's sandbox was not made".into(),
+                ));
+            }
+            // The stop of a start this process dropped holds it until `wslc stop` ends.
+            Err(error)
+                if error.kind() == io::ErrorKind::ResourceBusy && asked.elapsed() < LOCK_WAIT =>
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) if error.kind() == io::ErrorKind::ResourceBusy => {
+                return Err(SandboxError::InUse);
+            }
+            Err(error) => return Err(boot(error)),
+        }
+    };
+    let meta = kept.layer.meta().map_err(boot)?;
+    let meta =
+        meta.ok_or_else(|| SandboxError::Boot("the project's sandbox has no record".into()))?;
+    Ok((kept_name(&kept.layer, meta.created), held))
+}
+
+/// A kept container's name: its project's key, and when its record was made, so a container of a record deleted by a
+/// reset or a new image is never taken for the new one's.
+pub(super) fn kept_name(layer: &ProjectLayer, created: u64) -> String {
+    format!("{KEPT_PREFIX}{}-{created}", layer.key())
+}
+
+/// The key and record time in a kept container's name.
+pub(super) fn parse_kept_name(name: &str) -> Option<(&str, u64)> {
+    let (key, created) = name.strip_prefix(KEPT_PREFIX)?.rsplit_once('-')?;
+    Some((key, created.parse().ok()?))
+}
+
+/// Makes the container with `create` unless one made with the same settings exists, then restarts it, which also ends
+/// whatever a crashed owner left running in it.
+async fn open_container(wslc: &Path, name: &str, create: &[String]) -> Result<(), SandboxError> {
+    let run = async |args: &[&str]| match call(wslc, args, ANSWER).await {
+        Ok(output) if output.status.success() => Ok(output),
+        Ok(output) => Err(SandboxError::Boot(failure(&output.stderr))),
+        Err(error) => Err(SandboxError::Boot(error)),
+    };
+    let inspected = call(wslc, &["inspect", "--format", "json", name], ANSWER)
+        .await
+        .map_err(SandboxError::Boot)?;
+    // Only a list that WSL printed decides; a failed call never removes the container.
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&inspected.stdout)
+        .map_err(|_| SandboxError::Boot(failure(&inspected.stderr)))?;
+    let spec = create
+        .iter()
+        .find_map(|arg| arg.strip_prefix(&format!("{SPEC_LABEL}=")));
+    let made = rows
+        .first()
+        .map(|row| row["Config"]["Labels"][SPEC_LABEL].as_str());
+    if made != Some(spec) {
+        if made.is_some() {
+            tracing::info!(target: "tools.vm", "the project's container was made with other settings, so it starts fresh");
+            run(&["remove", "--force", name]).await?;
+        }
+        let create: Vec<&str> = create.iter().map(String::as_str).collect();
+        run(&create).await?;
+    }
+    run(&["restart", "-t", "0", name]).await.map(|_| ())
 }
 
 /// Starts the relay's `wslc exec` and waits for its READY frame. It carries no run mark, so cancel leaves it alone.
@@ -365,13 +492,14 @@ pub fn boot_failed(said: &str) -> bool {
         .any(|word| BOOT_FAILED.contains(&word))
 }
 
-/// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait.
-fn detach(args: Vec<String>) {
+/// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait. `held` goes when it ends.
+fn detach(args: Vec<String>, held: Option<Held>) {
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         let _guard = runtime.enter();
         if let Ok(mut child) = spawn::spawn_hidden(WSLC.as_path(), &args, |_| {}) {
             runtime.spawn(async move {
                 let _ = child.wait().await;
+                drop(held);
             });
         }
     }
@@ -472,18 +600,40 @@ fn host_path(path: &Path) -> Result<&str, SandboxError> {
     Ok(text.strip_prefix(r"\\?\").unwrap_or(text))
 }
 
+/// A throwaway container, removed when it stops.
 fn start_args(
     name: &str,
     config: &WslcConfig,
     git_volumes: &[String],
 ) -> Result<Vec<String>, SandboxError> {
+    let mut args: Vec<String> = ["run", "--detach", "--rm", "--name", name]
+        .map(String::from)
+        .to_vec();
+    args.extend(settings(config, git_volumes)?);
+    Ok(args)
+}
+
+/// A kept container, labelled with a hash of its settings.
+fn create_args(
+    name: &str,
+    config: &WslcConfig,
+    git_volumes: &[String],
+) -> Result<Vec<String>, SandboxError> {
+    use sha2::Digest;
+    let settings = settings(config, git_volumes)?;
+    let spec = hex::encode(sha2::Sha256::digest(settings.join("\0").as_bytes()));
+    let mut args: Vec<String> = ["create", "--name", name, "--label"]
+        .map(String::from)
+        .to_vec();
+    args.push(format!("{SPEC_LABEL}={spec}"));
+    args.extend(settings);
+    Ok(args)
+}
+
+/// Everything a container is made with but its name.
+fn settings(config: &WslcConfig, git_volumes: &[String]) -> Result<Vec<String>, SandboxError> {
     let project = host_path(&config.vm.project)?;
     let mut args: Vec<String> = [
-        "run",
-        "--detach",
-        "--rm",
-        "--name",
-        name,
         "--network",
         "none",
         "--cap-drop",
@@ -556,6 +706,14 @@ fn remove_args(name: &str) -> Vec<String> {
     ["remove", "--force", name].map(String::from).to_vec()
 }
 
+/// Stops a kept container at once (its PID 1 ignores SIGTERM) and removes any other.
+fn end_args(name: &str, kept: bool) -> Vec<String> {
+    match kept {
+        true => ["stop", "-t", "0", name].map(String::from).to_vec(),
+        false => remove_args(name),
+    }
+}
+
 /// Like a shell, wslc folds a fatal signal into exit code 128 + N.
 fn exit_from(code: Option<i32>) -> wire::Exit {
     match code {
@@ -591,6 +749,7 @@ mod tests {
                 ram_mib: 1024,
             },
             image: "draggy-sandbox:trixie".into(),
+            kept: None,
         }
     }
 
@@ -841,6 +1000,106 @@ mod tests {
             guest_path(GUEST_GIT, Path::new("worktrees/wt")),
             "/mnt/git/worktrees/wt"
         );
+    }
+
+    #[test]
+    fn a_kept_container_is_made_with_a_label_of_its_settings() {
+        let args = create_args("draggy-project-k-1", &config(false), &[]).expect("args");
+        assert_eq!(&args[..3], ["create", "--name", "draggy-project-k-1"]);
+        assert!(!args.iter().any(|arg| arg == "--rm" || arg == "--detach"));
+        let label = |args: &[String]| after(args, "--label").concat();
+        let spec = label(&args);
+        assert!(spec.starts_with("draggy.spec="), "{spec}");
+        let renamed = create_args("draggy-project-k-2", &config(false), &[]).expect("args");
+        assert_eq!(label(&renamed), spec, "the name is not a setting");
+        let covered = ["C:\\p\\.git:/mnt/project/.git:ro".to_string()];
+        let with_git = create_args("draggy-project-k-1", &config(false), &covered).expect("args");
+        assert_ne!(
+            label(&with_git),
+            spec,
+            "a new .git cover is a new container"
+        );
+        let mut newer = config(false);
+        newer.image = "draggy-sandbox:newer".into();
+        let newer = create_args("draggy-project-k-1", &newer, &[]).expect("args");
+        assert_ne!(label(&newer), spec);
+    }
+
+    /// The calls a fake wslc got, with `inspect` printing `inspected`.
+    #[cfg(unix)]
+    async fn opened(inspected: &str) -> (Result<(), SandboxError>, String) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let log = dir.path().join("log");
+        let body = format!(
+            "{{ printf '%s' \"$*\" | tr '\\n' ' '; echo; }} >> '{}'\n[ \"$1\" = inspect ] && {{ printf '%s' '{inspected}'; [ '{inspected}' = '[]' ] && exit 1; }}\nexit 0",
+            log.display()
+        );
+        let wslc = fake_wslc(dir.path(), &body);
+        let args = create_args("draggy-project-k-1", &config(false), &[]).expect("args");
+        let result = open_container(&wslc, "draggy-project-k-1", &args).await;
+        (result, std::fs::read_to_string(log).unwrap_or_default())
+    }
+
+    fn spec_label() -> String {
+        let args = create_args("draggy-project-k-1", &config(false), &[]).expect("args");
+        after(&args, "--label").concat()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_kept_container_is_made_once_then_restarted_at_each_start() {
+        let (result, calls) = opened("[]").await;
+        result.expect("made");
+        let calls: Vec<&str> = calls.lines().collect();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(calls[0].starts_with("inspect"));
+        assert!(calls[1].starts_with("create --name draggy-project-k-1"));
+        // A restart also ends what a crashed owner left running.
+        assert_eq!(calls[2], "restart -t 0 draggy-project-k-1");
+
+        let (key, value) = spec_label()
+            .split_once('=')
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .expect("label");
+        let made = format!(r#"[{{"Config":{{"Labels":{{"{key}":"{value}"}}}}}}]"#);
+        let (result, calls) = opened(&made).await;
+        result.expect("kept");
+        let calls: Vec<&str> = calls.lines().collect();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[1], "restart -t 0 draggy-project-k-1");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_container_made_with_other_settings_is_made_anew() {
+        let made = r#"[{"Config":{"Labels":{"draggy.spec":"older"}}}]"#;
+        let (result, calls) = opened(made).await;
+        result.expect("made anew");
+        let calls: Vec<&str> = calls.lines().collect();
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert_eq!(calls[1], "remove --force draggy-project-k-1");
+        assert!(calls[2].starts_with("create --name draggy-project-k-1"));
+    }
+
+    #[tokio::test]
+    async fn a_second_holder_of_a_projects_container_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).expect("mkdir");
+        let kept = Kept {
+            layer: ProjectLayer::new(&dir.path().join("projects"), &project),
+            image: Image {
+                file: "draggy-sandbox:trixie".into(),
+                snapshot: "20261130T000000Z".into(),
+            },
+        };
+        let (name, _held) = open_kept(&kept, &project).await.expect("first");
+        assert!(name.starts_with("draggy-project-"), "{name}");
+        let error = open_kept(&kept, &project).await.err().expect("refused");
+        assert!(matches!(error, SandboxError::InUse), "{error}");
+        drop(_held);
+        let (again, _held) = open_kept(&kept, &project).await.expect("free again");
+        assert_eq!(again, name, "the same container");
     }
 
     #[test]

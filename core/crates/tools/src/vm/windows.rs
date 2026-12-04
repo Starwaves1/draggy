@@ -4,14 +4,15 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use super::VmConfig;
 use super::git_guard::Guarded;
+use super::layer::{self, Image, ProjectLayer};
 use super::pool::{IDLE_STOP, Pool};
 pub use super::setup::{Download, Status, Unavailable};
 use super::setup::{ImageKind, fetch_checked, pinned};
-use super::wslc::{self, WslcConfig, WslcSandbox};
+use super::wslc::{self, Kept, WslcConfig, WslcSandbox};
+use super::{SandboxError, VmConfig};
 use crate::spawn;
 
 pub type WindowsPool = Pool<Guarded<WslcSandbox>>;
@@ -45,6 +46,8 @@ pub struct Setup {
     /// The pinned tarball, or for tests another file.
     pin: Option<Download>,
     status: Mutex<Option<Status>>,
+    /// Folders under it, such as chats without a project, get a container removed at stop instead of a kept one.
+    throwaway: Option<PathBuf>,
 }
 
 impl Setup {
@@ -62,7 +65,27 @@ impl Setup {
             system,
             pin: pinned(ImageKind::Tarball),
             status: Mutex::new(None),
+            throwaway: None,
         }
+    }
+
+    /// Containers for folders under `dir` are removed when they stop.
+    pub fn with_throwaway(mut self, dir: PathBuf) -> Self {
+        self.throwaway = Some(dir);
+        self
+    }
+
+    /// `<data>/sandbox/projects`, beside this backend's folder, as on Linux.
+    fn projects(&self) -> PathBuf {
+        self.dir.with_file_name("projects")
+    }
+
+    /// The image projects' containers are made on now.
+    fn kept_image(&self) -> Option<Image> {
+        Some(Image {
+            file: self.image()?,
+            snapshot: self.download()?.snapshot,
+        })
     }
 
     fn wslc(&self) -> PathBuf {
@@ -279,13 +302,36 @@ impl Setup {
         Ok(())
     }
 
-    /// Removes containers left by a Draggy process that is gone, such as one that crashed.
+    /// Removes containers left by a Draggy process that is gone, such as one that crashed, and kept containers their
+    /// project's record no longer names, as after a reset, a new image or 30 days missing.
     pub async fn sweep_runs(&self) {
         let args = ["list", "--all", "--format", "json"];
         let listed = match self.wslc_call(&args, wslc::ANSWER).await {
             Ok(listed) if listed.success => listed,
             _ => return,
         };
+        for name in listed_names(&listed.stdout) {
+            let Some((key, created)) = wslc::parse_kept_name(&name) else {
+                continue;
+            };
+            let layer = ProjectLayer::with_key(&self.projects(), key);
+            // Both locks, so no process makes, runs or deletes it meanwhile.
+            let Ok(_unused) = layer.hold_unused() else {
+                continue;
+            };
+            let named = match layer.meta() {
+                Ok(Some(meta)) => meta.created == created,
+                // A record that cannot be read keeps its container, as it keeps a Linux layer.
+                Ok(None) => layer.layer().exists(),
+                Err(_) => true,
+            };
+            if !named {
+                tracing::info!(target: "tools.vm", %name, "container of a deleted project record removed");
+                let _ = self
+                    .wslc_call(&["remove", "--force", &name], wslc::ANSWER)
+                    .await;
+            }
+        }
         let names = container_names(&listed.stdout);
         if names.is_empty() {
             return;
@@ -322,11 +368,74 @@ impl Setup {
         (output.success && ids.contains(&spawn::current_pid())).then_some(ids)
     }
 
-    /// What a container for `vm.project` starts with.
+    /// Deletes the records made on an older image and those of folders missing for `layer::ORPHAN_AFTER`. Their
+    /// containers go at the next `sweep_runs`.
+    pub fn sweep_projects(&self) {
+        if let Some(image) = self.kept_image() {
+            layer::sweep(&self.projects(), &image, SystemTime::now());
+        }
+    }
+
+    /// True once after a sweep started every project over for a new image, so one notice says so.
+    pub fn take_image_notice(&self) -> bool {
+        layer::take_image_notice(&self.projects())
+    }
+
+    /// The bytes `project`'s kept container wrote over the image, or None when it has none.
+    pub async fn disk_size(&self, project: &Path) -> Option<u64> {
+        let layer = ProjectLayer::new(&self.projects(), project);
+        let name = wslc::kept_name(&layer, layer.meta().ok()??.created);
+        let args = ["inspect", "--size", "--format", "json", &name];
+        let output = self.wslc_call(&args, wslc::ANSWER).await.ok()?;
+        let rows: serde_json::Value = serde_json::from_str(&output.stdout).ok()?;
+        rows[0]["SizeRw"].as_u64()
+    }
+
+    /// Cancels `project`'s runs, stops its container and removes it with its record, so the next command starts from
+    /// the image. For a removed project, and for Reset.
+    pub async fn reset(&self, pool: &WindowsPool, project: &Path) -> Result<(), SandboxError> {
+        let _turn = pool.stopped(project).await?;
+        let layer = ProjectLayer::new(&self.projects(), project);
+        let name = layer
+            .meta()
+            .ok()
+            .flatten()
+            .map(|meta| wslc::kept_name(&layer, meta.created));
+        // A container the removal misses is no longer named by any record, so the next sweep removes it.
+        let remove = async || {
+            if let Some(name) = &name {
+                let _ = self
+                    .wslc_call(&["remove", "--force", name], wslc::ANSWER)
+                    .await;
+            }
+            Ok(())
+        };
+        layer
+            .delete_with(remove)
+            .await
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::ResourceBusy => SandboxError::InUse,
+                _ => SandboxError::Boot(error.to_string()),
+            })
+    }
+
+    /// What a container for `vm.project` starts with: a kept one, unless the folder is under the throwaway folder.
     pub fn config(&self, vm: VmConfig) -> WslcConfig {
+        let throwaway = self
+            .throwaway
+            .as_ref()
+            .is_some_and(|dir| vm.project.starts_with(dir));
+        let kept = match (throwaway, self.kept_image()) {
+            (false, Some(image)) => Some(Kept {
+                layer: ProjectLayer::new(&self.projects(), &vm.project),
+                image,
+            }),
+            _ => None,
+        };
         WslcConfig {
             vm,
             image: self.image().unwrap_or_default(),
+            kept,
         }
     }
 
@@ -392,14 +501,20 @@ fn install_failure(code: Option<i32>, said: &str) -> String {
     }
 }
 
-/// Containers named `draggy-<pid>-<n>` in `wslc list --format json` output, one object per line, with the pid of
-/// the process that started each.
-fn container_names(listed: &str) -> Vec<(String, u32)> {
+/// Every container name in `wslc list --format json` output, one object per line.
+fn listed_names(listed: &str) -> Vec<String> {
     listed
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter_map(|row| row["Names"].as_str().map(str::to_owned))
         .flat_map(|names| names.split(',').map(str::to_owned).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Containers named `draggy-<pid>-<n>`, with the pid of the process that started each.
+fn container_names(listed: &str) -> Vec<(String, u32)> {
+    listed_names(listed)
+        .into_iter()
         .filter_map(|name| {
             let mut parts = name.strip_prefix("draggy-")?.split('-');
             let pid = parts.next()?.parse().ok()?;
@@ -747,6 +862,135 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         );
         let error = broken.setup().install_wsl().await.expect_err("failed");
         assert_eq!(error, "WSL's installer failed: Le service ne répond pas.");
+    }
+
+    fn vm(project: PathBuf) -> VmConfig {
+        VmConfig {
+            project,
+            network: false,
+            vcpus: 1,
+            ram_mib: 512,
+        }
+    }
+
+    #[test]
+    fn a_chat_without_a_project_gets_a_throwaway_container_and_a_project_a_kept_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chats = dir.path().join("chats");
+        let setup = Setup::with_dirs(
+            dir.path().join("sandbox").join("wsl"),
+            dir.path().join("wsl"),
+            dir.path().join("system"),
+        )
+        .with_throwaway(chats.clone());
+        assert!(setup.config(vm(chats.join("chat-1"))).kept.is_none());
+        let kept = setup
+            .config(vm(dir.path().join("project")))
+            .kept
+            .expect("kept");
+        assert_eq!(Some(kept.image.file), setup.image());
+        assert!(
+            kept.layer
+                .folder()
+                .starts_with(dir.path().join("sandbox").join("projects"))
+        );
+    }
+
+    /// Writes a project record `key` made at `created`, as `open_kept` leaves it.
+    #[cfg(unix)]
+    fn record(projects: &Path, key: &str, meta: &str) {
+        let folder = projects.join(key);
+        std::fs::create_dir_all(&folder).expect("mkdir");
+        std::fs::write(folder.join("project.json"), meta).expect("writes");
+        std::fs::write(folder.join(super::super::layer::LAYER), "").expect("writes");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn containers_their_project_record_does_not_name_are_swept() {
+        let machine = fake::Machine::new();
+        let ours = spawn::current_pid();
+        let names = [
+            "draggy-project-aaaa-5",
+            "draggy-project-aaaa-4",
+            "draggy-project-bbbb-1",
+            "draggy-project-cccc-1",
+            "draggy-project-dddd-8",
+        ]
+        .map(|name| format!(r#"'{{"Names":"{name}"}}'"#))
+        .join(" ");
+        machine.program(
+            "wsl/wslc.exe",
+            &format!(r#"[ "$1" = list ] && printf '%s\n' {names}; exit 0"#),
+        );
+        machine.program(
+            "system/WindowsPowerShell/v1.0/powershell.exe",
+            &format!("echo {ours}"),
+        );
+        let projects = machine.path("projects");
+        let meta = |created: u64| {
+            format!(r#"{{"path":"/gone","image":"i","snapshot":"s","created":{created}}}"#)
+        };
+        record(&projects, "aaaa", &meta(5));
+        record(&projects, "cccc", "{ damaged");
+        record(&projects, "dddd", &meta(9));
+        let running = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(projects.join("dddd").join(super::super::layer::LAYER))
+            .expect("opens");
+        running.try_lock().expect("another process runs it");
+        machine.setup().sweep_runs().await;
+        let wslc = machine.path("wsl/wslc.exe");
+        let removed: Vec<String> = machine
+            .calls()
+            .lines()
+            .filter_map(|line| line.strip_prefix(&format!("{} remove --force ", wslc.display())))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(removed, ["draggy-project-aaaa-4", "draggy-project-bbbb-1"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reset_removes_the_projects_container_and_its_record_unless_another_process_has_it() {
+        let machine = fake::Machine::new();
+        machine.program("wsl/wslc.exe", "exit 0");
+        let setup = Arc::new(machine.setup());
+        let project = machine.path("project");
+        std::fs::create_dir(&project).expect("mkdir");
+        let kept = setup.config(vm(project.clone())).kept.expect("kept");
+        let (name, held) = wslc::open_kept(&kept, &project).await.expect("opened");
+        let pool = Arc::clone(&setup).pool();
+        let error = setup.reset(&pool, &project).await.expect_err("in use");
+        assert!(matches!(error, SandboxError::InUse), "{error}");
+        assert!(!machine.calls().contains("remove"));
+        drop(held);
+        setup.reset(&pool, &project).await.expect("reset");
+        assert!(machine.calls().contains(&format!("remove --force {name}")));
+        assert!(kept.layer.meta().expect("readable").is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_disk_size_is_the_containers_own_layer() {
+        let machine = fake::Machine::new();
+        machine.program(
+            "wsl/wslc.exe",
+            r#"[ "$1" = inspect ] && printf '[{"SizeRw":98137220,"SizeRootFs":761115728}]'; exit 0"#,
+        );
+        let setup = machine.setup();
+        let project = machine.path("project");
+        std::fs::create_dir(&project).expect("mkdir");
+        assert_eq!(setup.disk_size(&project).await, None, "no container yet");
+        let kept = setup.config(vm(project.clone())).kept.expect("kept");
+        let (name, _held) = wslc::open_kept(&kept, &project).await.expect("opened");
+        assert_eq!(setup.disk_size(&project).await, Some(98_137_220));
+        assert!(
+            machine
+                .calls()
+                .contains(&format!("inspect --size --format json {name}"))
+        );
     }
 
     /// The containers `sweep_runs` removed when Get-Process answers with `processes`.

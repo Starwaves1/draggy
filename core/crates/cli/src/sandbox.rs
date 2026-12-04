@@ -165,7 +165,7 @@ fn unavailable(reason: Unavailable) -> String {
 }
 
 /// Said once after a sweep deleted the layers made on the previous image.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 const FRESH_IMAGE: &str = "The sandbox image was updated, so every project's sandbox starts fresh. Packages installed there before are gone.";
 
 /// The project's VM, already booting, or the reason commands run on this computer instead.
@@ -181,8 +181,9 @@ pub fn open(
         return Err(reason(&status));
     }
     #[cfg(target_os = "linux")]
+    setup.sweep_runs();
+    #[cfg(any(target_os = "linux", windows))]
     {
-        setup.sweep_runs();
         setup.sweep_projects();
         if setup.take_image_notice() {
             notices.line(FRESH_IMAGE);

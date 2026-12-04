@@ -1,9 +1,9 @@
-//! A project's kept layer: `<data>/sandbox/projects/<key>/` holds `project.json` and `layer.ext4`. The guest boots the
-//! image read-only and runs commands in the image with the layer on top, so only what commands changed is kept.
+//! A project's kept layer: `<data>/sandbox/projects/<key>/` holds `project.json` and the layer, so only what commands
+//! changed over the read-only image is kept. On Linux the layer is `layer.ext4`; on Windows it is the project's WSL
+//! container, and `container` stands in for it here.
 
 use std::fs::{File, TryLockError};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,10 +15,16 @@ use super::SandboxError;
 /// A layer whose project folder sweeps have found missing for this long, counted from the first time, is deleted.
 pub const ORPHAN_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The size the guest sees. The host file holds only the blocks the guest wrote.
+#[cfg(target_os = "linux")]
 const LAYER_KIB: u64 = 8 << 20;
 
 const META: &str = "project.json";
-const LAYER: &str = "layer.ext4";
+/// The file a VM locks while it runs. On Windows the container itself lives in WSL.
+pub(super) const LAYER: &str = if cfg!(windows) {
+    "container"
+} else {
+    "layer.ext4"
+};
 /// When a sweep first found the project folder missing, in seconds since the Unix epoch.
 const MISSING: &str = "missing-since";
 /// Beside the project folders while no notice has said that a new image started every project over.
@@ -88,7 +94,21 @@ impl ProjectLayer {
         }
     }
 
-    fn folder(&self) -> PathBuf {
+    #[cfg(any(windows, test))]
+    /// One `projects` entry named by its key, as a sweep finds it.
+    pub(super) fn with_key(projects: &Path, key: &str) -> Self {
+        Self {
+            projects: projects.to_path_buf(),
+            key: key.to_owned(),
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub(super) fn folder(&self) -> PathBuf {
         self.projects.join(&self.key)
     }
 
@@ -108,6 +128,7 @@ impl ProjectLayer {
     }
 
     /// The layer's allocated bytes, not its apparent size, or None before the first boot.
+    #[cfg(target_os = "linux")]
     pub fn size(&self) -> Option<u64> {
         use std::os::unix::fs::MetadataExt;
         let layer = std::fs::metadata(self.layer()).ok()?;
@@ -116,14 +137,27 @@ impl ProjectLayer {
 
     /// The layer for `project` on `image`: made on first use, or anew when it was made on an older image. The
     /// project's lock is held meanwhile, so two processes never make or delete it at once.
+    #[cfg(target_os = "linux")]
     pub async fn prepare(
         &self,
         image: &Image,
         project: &Path,
         mke2fs: &Path,
     ) -> Result<PathBuf, SandboxError> {
+        let made = self.prepare_with(image, project, async |part| format(mke2fs, part).await);
+        made.await.map(|(layer, _held)| layer)
+    }
+
+    /// `prepare` with `make` writing a new layer at the path it is given. Returns the project's lock still held, so
+    /// the caller can lock the layer before any other process could delete it.
+    pub(super) async fn prepare_with(
+        &self,
+        image: &Image,
+        project: &Path,
+        make: impl AsyncFnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(PathBuf, Held), SandboxError> {
         let boot = |error: io::Error| SandboxError::Boot(error.to_string());
-        let _held = self.hold().await.map_err(boot)?;
+        let held = self.hold().await.map_err(boot)?;
         let layer = self.layer();
         // Nothing is lost by starting over only when there is no layer.
         let kept = !matches!(layer.try_exists(), Ok(false));
@@ -140,7 +174,7 @@ impl ProjectLayer {
             Some(Age::Current) if layer.is_file() => {
                 // In use, so not missing: a later sweep that finds the folder gone counts from then.
                 let _ = std::fs::remove_file(self.folder().join(MISSING));
-                return Ok(layer);
+                return Ok((layer, held));
             }
             Some(Age::Newer) => return Err(SandboxError::Boot(NEWER.into())),
             None if kept => return Err(unreadable(&MISSING_META)),
@@ -150,13 +184,18 @@ impl ProjectLayer {
             io::ErrorKind::ResourceBusy => SandboxError::InUse,
             _ => boot(error),
         })?;
-        self.make(image, project, mke2fs).await.map_err(boot)?;
-        Ok(layer)
+        self.make(image, project, make).await.map_err(boot)?;
+        Ok((layer, held))
     }
 
     /// Writes `project.json`, then makes the layer under another name and gives it its own only once it is on disk,
     /// so a power loss never leaves a half-made layer under that name.
-    async fn make(&self, image: &Image, project: &Path, mke2fs: &Path) -> io::Result<()> {
+    async fn make(
+        &self,
+        image: &Image,
+        project: &Path,
+        make: impl AsyncFnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         let folder = self.folder();
         std::fs::create_dir_all(&folder)?;
         let canonical = project
@@ -172,13 +211,13 @@ impl ProjectLayer {
         };
         let part = folder.join(format!("{META}.part"));
         std::fs::write(&part, serde_json::to_vec_pretty(&meta)?)?;
-        File::open(&part)?.sync_all()?;
+        sync(&part)?;
         std::fs::rename(&part, folder.join(META))?;
         let part = folder.join(format!("{LAYER}.part"));
-        format(mke2fs, &part).await?;
-        File::open(&part)?.sync_all()?;
+        make(&part).await?;
+        sync(&part)?;
         std::fs::rename(&part, self.layer())?;
-        File::open(&folder)?.sync_all()
+        sync_folder(&folder)
     }
 
     async fn hold(&self) -> io::Result<Held> {
@@ -201,28 +240,44 @@ impl ProjectLayer {
     /// Deletes the layer and `project.json`. Refused while a VM, maybe of another Draggy process, has the layer
     /// open, or while another process makes it.
     pub fn delete(&self) -> io::Result<()> {
-        let file = self.lock_file()?;
-        match file.try_lock() {
-            Ok(()) => {
-                let _held = Held(file);
-                self.remove()
-            }
-            Err(TryLockError::WouldBlock) => Err(io::ErrorKind::ResourceBusy.into()),
-            Err(TryLockError::Error(error)) => Err(error),
-        }
+        let _held = try_lock(self.lock_file()?)?;
+        self.remove()
+    }
+
+    #[cfg(any(windows, test))]
+    /// `delete` for a layer with a part outside this folder, which `first` removes while both locks are held.
+    pub(super) async fn delete_with(
+        &self,
+        first: impl AsyncFnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let _unused = self.hold_unused()?;
+        first().await?;
+        self.remove_folder()
+    }
+
+    #[cfg(any(windows, test))]
+    /// The project's lock and the layer's, or ResourceBusy when a process makes, deletes or runs the layer.
+    pub(super) fn hold_unused(&self) -> io::Result<(Held, Option<Held>)> {
+        let project = try_lock(self.lock_file()?)?;
+        Ok((project, self.hold_layer()?))
     }
 
     /// `delete` for a caller that holds the project's lock.
     fn remove(&self) -> io::Result<()> {
-        let _vm = match File::options().read(true).write(true).open(self.layer()) {
-            Ok(file) => match file.try_lock() {
-                Ok(()) => Some(Held(file)),
-                Err(TryLockError::WouldBlock) => return Err(io::ErrorKind::ResourceBusy.into()),
-                Err(TryLockError::Error(error)) => return Err(error),
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
+        let _vm = self.hold_layer()?;
+        self.remove_folder()
+    }
+
+    /// The layer's own lock, which a running VM holds, or None when there is no layer.
+    pub(super) fn hold_layer(&self) -> io::Result<Option<Held>> {
+        match File::options().read(true).write(true).open(self.layer()) {
+            Ok(file) => try_lock(file).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn remove_folder(&self) -> io::Result<()> {
         match std::fs::remove_dir_all(self.folder()) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
@@ -255,7 +310,29 @@ impl ProjectLayer {
 
 /// A lock released when dropped, not only when its file closes: a child another thread forks meanwhile holds a copy
 /// of the descriptor until it runs its program.
-struct Held(File);
+pub(super) struct Held(File);
+
+/// Writes `path`'s data to the disk. Windows flushes only a file opened for writing.
+fn sync(path: &Path) -> io::Result<()> {
+    File::options().write(true).open(path)?.sync_all()
+}
+
+/// Writes the folder's entries to the disk. Windows cannot open a folder as a file, and NTFS journals renames.
+fn sync_folder(folder: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    File::open(folder)?.sync_all()
+}
+
+/// `file`'s lock, or ResourceBusy at once when another holder has it.
+fn try_lock(file: File) -> io::Result<Held> {
+    match file.try_lock() {
+        Ok(()) => Ok(Held(file)),
+        Err(TryLockError::WouldBlock) => Err(io::ErrorKind::ResourceBusy.into()),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
@@ -265,6 +342,7 @@ impl Drop for Held {
 
 /// Makes an empty ext4 layer at `path` with the host's `mke2fs`, readable by this user only. Nothing is left on
 /// failure.
+#[cfg(target_os = "linux")]
 pub(super) async fn format(mke2fs: &Path, path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -298,7 +376,10 @@ pub(super) async fn format(mke2fs: &Path, path: &Path) -> io::Result<()> {
     )
     .await
     .map_err(io::Error::other)
-    .and_then(|()| std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)));
+    .and_then(|()| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    });
     if made.is_err() {
         let _ = std::fs::remove_file(path);
     }
@@ -345,9 +426,10 @@ pub fn take_image_notice(projects: &Path) -> bool {
     std::fs::remove_file(projects.join(IMAGE_CHANGED)).is_ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     struct World {
         dir: tempfile::TempDir,
