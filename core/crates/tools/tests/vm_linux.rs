@@ -505,11 +505,12 @@ apt-get install -y jq 2>&1 | tail -1; sudo apt-get install -y jq",
     let made = std::fs::metadata(root.join("u.txt")).expect("written through");
     assert_eq!(std::os::unix::fs::MetadataExt::uid(&made), uid);
 
+    // Synced by the command: the stop's own sync gives up after 10 s on a loaded disk, and this checks the layer.
     let granted = run_root(
         &pool,
         &root,
         "id -u; sudo id -u; grep CapEff /proc/self/status
-printf '#!/bin/sh\\necho made by root\\n' > /usr/local/bin/hello && chmod 755 /usr/local/bin/hello",
+printf '#!/bin/sh\\necho made by root\\n' > /usr/local/bin/hello && chmod 755 /usr/local/bin/hello && sync",
     )
     .await;
     assert!(granted.success, "{}", granted.output);
