@@ -35,6 +35,8 @@ import { chatEndpoint, draggyRef, isRemote, providerOf, scopeToTarget } from "..
 import type { DraggyRef, ProviderState } from "../ai/providers";
 import type { GenerationMetrics } from "../llama";
 import { buildSystemPrompt, currentTimeNote } from "../prompts";
+import { buildSandboxAppApproval } from "../app/sandboxCatalog";
+import { currentSandboxStatus } from "../app/sandbox";
 import { loadProjectMemory } from "../project/load";
 import { loadAutoMemory } from "../project/autoMemory";
 import {
@@ -1252,9 +1254,26 @@ async function runTurn(
         ? ({ decision: "allow", reason: "An answer to a prompt." } as const)
         : decide({ mode, tool: name, annotations, target, grants, rules, shell });
     logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision }, correlationId);
-    const kind = annotations.executes ? ("command" as const) : undefined;
+    const isAppInstall = name === "request_sandbox_app";
+    if (isAppInstall && "__approvedScope" in args) {
+      // Never let a model spoof the user's approval scope.
+      const { __approvedScope: _dropped, ...clean } = args;
+      args = clean;
+    }
+    const sandboxStatus = isAppInstall ? currentSandboxStatus() : null;
+    const appInstall = isAppInstall
+      ? buildSandboxAppApproval(args, {
+          tiers: sandboxStatus?.tiers,
+          packs: sandboxStatus?.packs,
+          chatOnly: Boolean(environment.chatFolder && !environment.hasFolder),
+        })
+      : null;
+    if (isAppInstall && !appInstall) {
+      return `TOOL RESULT (${name}): Invalid request. Provide kind "pack" (office, data, documents, media, latex) or valid Debian package names for kind "apt".`;
+    }
+    const kind = isAppInstall ? ("sandboxApp" as const) : annotations.executes ? ("command" as const) : undefined;
     // What "always" would remember, shown on the card so the user knows before choosing.
-    const remembered = typing ? [] : grantsFor(name, target, annotations, shell);
+    const remembered = typing || isAppInstall ? [] : grantsFor(name, target, annotations, shell);
 
     if (verdict.decision === "allow") {
       const toolStart = performance.now();
@@ -1307,17 +1326,27 @@ async function runTurn(
       approval: {
         id: stepId,
         tool: name,
-        target,
-        reason: verdict.reason,
+        target: appInstall ? appInstall.label : target,
+        reason: appInstall?.reason || verdict.reason,
         kind,
-        allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+        allows: kind === "command" ? remembered.map((grant) => grant.target ?? "") : undefined,
+        appInstall: appInstall ?? undefined,
       },
     });
 
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
     // Stopping a child alone leaves the parent's prompts open, so its stop answers no here.
-    const answer = await raceAbort(signal, host.requestApproval({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
+    const answer = await raceAbort(
+      signal,
+      host.requestApproval({
+        id: stepId,
+        tool: name,
+        target: appInstall ? appInstall.label : target,
+        reason: appInstall?.reason || verdict.reason,
+      }),
+      "no",
+    );
     logRendererEvent(
       "agent",
       "INFO",
@@ -1332,14 +1361,18 @@ async function runTurn(
     if (answer === "no") return deniedByUser(name);
 
     // "once" leaves nothing behind: the next call of the same tool asks again.
-    if (answer === "task" || answer === "workspace") {
+    if (!isAppInstall && (answer === "task" || answer === "workspace")) {
       for (const grant of remembered) grants = addGrant(grants, grant);
     }
-    if (answer === "workspace") {
+    if (!isAppInstall && answer === "workspace") {
       for (const grant of remembered) host.onGrant?.(grant);
     }
 
-    return raceAbort(signal, runTool(name, args, toolContext, environment), CANCELLED_RESULT);
+    const callArgs = isAppInstall
+      ? { ...args, __approvedScope: answer === "workspace" ? "default" : "project" }
+      : args;
+
+    return raceAbort(signal, runTool(name, callArgs, toolContext, environment), CANCELLED_RESULT);
   }
 
   /** One repair per turn for a malformed call: asked again with a JSON schema, so the sampler

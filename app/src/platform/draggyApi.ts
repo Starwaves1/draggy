@@ -297,6 +297,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       prune: () => ipc.invoke("sandbox:prune"),
       removeImage: (file) => ipc.invoke("sandbox:removeImage", file),
       resetDisk: (key, remove) => ipc.invoke("sandbox:resetDisk", key, remove === true),
+      installApp: (workspaceId, options) => ipc.invoke("sandbox:installApp", workspaceId, options),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
     },

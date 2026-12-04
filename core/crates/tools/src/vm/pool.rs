@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex as Turn, OnceCell, OwnedMutexGuard};
 
+use super::proxy::ProxyGate;
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{CancelToken, CaptureLimits};
 
@@ -19,6 +20,7 @@ const STOP_WAIT: Duration = Duration::from_secs(60);
 
 struct Slot<B> {
     network: bool,
+    proxy_gate: ProxyGate,
     vm: OnceCell<Running<B>>,
     busy: AtomicUsize,
     last_used: Mutex<Instant>,
@@ -125,6 +127,7 @@ where
             .or_insert_with(|| {
                 Arc::new(Slot {
                     network,
+                    proxy_gate: ProxyGate::deny_all(),
                     vm: OnceCell::new(),
                     busy: AtomicUsize::new(0),
                     last_used: Mutex::new(Instant::now()),
@@ -166,6 +169,7 @@ where
             let config = (self.config)(VmConfig {
                 project: project.to_path_buf(),
                 network: busy.slot.network,
+                proxy_gate: (!busy.slot.network).then(|| busy.slot.proxy_gate.clone()),
                 vcpus: vcpus(),
                 ram_mib: RAM_MIB,
             });
@@ -203,8 +207,37 @@ where
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
+        self.exec_inner(project, network, None, request, cancel, limits)
+            .await
+    }
+
+    /// Runs one host-controlled command in the project's VM while opening the VM's proxy gate
+    /// strictly to `hosts` (HTTP GET/HEAD only, no CONNECT) for the duration of the command.
+    pub async fn exec_scoped_hosts(
+        &self,
+        project: &Path,
+        network: bool,
+        hosts: &[&str],
+        request: &ExecRequest,
+        cancel: &CancelToken,
+        limits: CaptureLimits,
+    ) -> Result<ExecOutput, SandboxError> {
+        self.exec_inner(project, network, Some(hosts), request, cancel, limits)
+            .await
+    }
+
+    async fn exec_inner(
+        &self,
+        project: &Path,
+        network: bool,
+        scoped_hosts: Option<&[&str]>,
+        request: &ExecRequest,
+        cancel: &CancelToken,
+        limits: CaptureLimits,
+    ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
         let _run = Run::new(&busy.slot, cancel);
+        let _lease = scoped_hosts.map(|hosts| busy.slot.proxy_gate.allow_hosts(hosts));
         let result = match self.vm(&busy, project, cancel).await {
             Ok(Some(vm)) => vm.exec(request, cancel, limits).await,
             Ok(None) => Ok(ExecOutput {

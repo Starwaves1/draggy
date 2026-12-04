@@ -587,8 +587,10 @@ export interface SearchStep {
     tool: string;
     target?: string | null;
     reason: string;
-    /** "command" for a shell command, shown as the command itself. */
-    kind?: "command";
+    /** "command" for a shell command, "sandboxApp" for an on-demand sandbox app install. */
+    kind?: "command" | "sandboxApp";
+    /** Details shown on a sandbox app install approval card. */
+    appInstall?: SandboxAppApproval;
     /** For a command: what "always allow" would remember. Empty when it cannot be remembered. */
     allows?: string[];
   };
@@ -1574,11 +1576,40 @@ export interface SandboxPruneOutcome {
   removedProjectDisks: number;
 }
 
+export interface SandboxPackInfo {
+  id: string;
+  packages: string[];
+  impliesTier: SandboxTier | null;
+}
+
+export interface SandboxAppApproval {
+  kind: "pack" | "apt";
+  targets: string[];
+  label: string;
+  packages: string[];
+  impliesTier?: SandboxTier | null;
+  canSetDefault: boolean;
+  reason?: string;
+}
+
+export interface SandboxAppInstallResult {
+  success: boolean;
+  status?: "installed" | "unavailable" | "insufficient_disk" | "failed";
+  packages?: string[];
+  label?: string;
+  scope?: "project" | "default";
+  updatedDefaultTier?: SandboxTier | null;
+  output?: string;
+  error?: string;
+  gitNotice?: SandboxGitNotice;
+}
+
 interface SandboxStatusMeta {
   /** Tier of the image actually installed on disk (null when not installed). */
   tier?: SandboxTier | null;
   selectedTier?: SandboxTier;
   tiers?: SandboxTierInfo[];
+  packs?: SandboxPackInfo[];
   hostFreeBytes?: number;
   lowDiskWarn?: boolean;
   lowDiskBlock?: boolean;
@@ -2310,6 +2341,19 @@ declare global {
           key: string,
           remove?: boolean,
         ) => Promise<{ success: boolean; freedBytes?: number; report?: SandboxStorageReport; error?: string }>;
+        /** Installs an approved curated pack or Debian package list inside the project's sandbox VM. */
+        installApp: (
+          workspaceId: string,
+          options: {
+            runId: string;
+            chatId?: string;
+            chatFolder?: boolean;
+            vmNetwork?: boolean;
+            kind: "pack" | "apt";
+            targets: string[];
+            scope: "project" | "default";
+          },
+        ) => Promise<SandboxAppInstallResult>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,

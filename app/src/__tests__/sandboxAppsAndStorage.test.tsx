@@ -5,14 +5,18 @@ import { SandboxGroup } from "../settings/CodePages";
 import SandboxStorageSection from "../settings/SandboxStorageSection";
 import SettingsPage from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, searchSettings } from "../settings/pages";
+import ApprovalCard from "../chat/ApprovalCard";
 import Preferences from "../onboarding/steps/Preferences";
 import { refreshSandbox } from "../app/sandbox";
-import { SANDBOX_TIERS } from "../app/sandboxCatalog";
+import { buildSandboxAppApproval, isValidDebianPackage, SANDBOX_TIERS } from "../app/sandboxCatalog";
+import { decide } from "../agent/permissions";
+import { registerCommandTools } from "../tools/commands";
+import { availableTools, runTool, type ToolContext, type ToolEnvironment } from "../tools/registry";
 import { defaultSettings } from "../app/settings";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
-import type { AppSettings, SandboxStatus, SandboxStorageReport, SandboxTierInfo } from "../types";
+import type { AppSettings, SandboxStatus, SandboxStorageReport, SandboxTierInfo, SearchStep } from "../types";
 
-const t = (key: string) => key;
+const t = (key: string) => (key === "sandboxPackagesList" ? "Packages: {packages}" : key);
 
 const PINNED_ALL_TIERS: SandboxTierInfo[] = SANDBOX_TIERS.map((entry) => ({
   ...entry,
@@ -24,7 +28,6 @@ function makeStatus(extra?: Partial<SandboxStatus>): SandboxStatus {
   return {
     state: "ready",
     tier: "minimal",
-    selectedTier: "minimal",
     tiers: PINNED_ALL_TIERS,
     hostFreeBytes: 60 * 1024 ** 3,
     lowDiskWarn: false,
@@ -60,7 +63,7 @@ function makeReport(overrides?: Partial<SandboxStorageReport>): SandboxStorageRe
       {
         key: "proj-active",
         projectPath: "/home/u/app",
-        diskBytes: 12 * 1024 ** 2,
+        diskBytes: 300 * 1024 ** 2,
         logicalBytes: 8 * 1024 ** 3,
         lastUsedMs: Date.now() - 2 * 86_400_000,
         inactiveDays: 2,
@@ -70,7 +73,7 @@ function makeReport(overrides?: Partial<SandboxStorageReport>): SandboxStorageRe
       {
         key: "proj-gone",
         projectPath: "/home/u/deleted",
-        diskBytes: 24 * 1024 ** 2,
+        diskBytes: 500 * 1024 ** 2,
         logicalBytes: 8 * 1024 ** 3,
         lastUsedMs: Date.now() - 40 * 86_400_000,
         inactiveDays: 40,
@@ -79,10 +82,10 @@ function makeReport(overrides?: Partial<SandboxStorageReport>): SandboxStorageRe
       },
     ],
     tempBytes: 12 * 1024 ** 2,
-    totalSandboxBytes: 1_668 * 1024 ** 2,
+    totalSandboxBytes: 2_432 * 1024 ** 2,
     budgetBytes: 20 * 1_000_000_000,
     overBudget: false,
-    reclaimableBytes: 1_236 * 1024 ** 2,
+    reclaimableBytes: 1_712 * 1024 ** 2,
     policy: {
       retentionDays: 30,
       budgetBytes: 20 * 1_000_000_000,
@@ -110,8 +113,17 @@ async function stubSandbox(status: SandboxStatus, report: SandboxStorageReport =
     })),
     resetDisk: vi.fn(async () => ({
       success: true,
-      freedBytes: 12 * 1024 ** 2,
+      freedBytes: 300 * 1024 ** 2,
       report,
+    })),
+    installApp: vi.fn(async () => ({
+      success: true,
+      status: "installed" as const,
+      packages: ["libreoffice-writer-nogui"],
+      label: "office",
+      scope: "project" as const,
+      updatedDefaultTier: null,
+      output: "ok",
     })),
     prepare: vi.fn(async () => ({ success: true })),
     gitNotice: vi.fn(async () => null),
@@ -142,8 +154,10 @@ describe("sandbox tiers in Setup and Settings", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "sandboxTier" }));
-    fireEvent.click(screen.getByRole("option", { name: /sandboxTierFull/ }));
+    const tierBtn = screen.getByRole("button", { name: "sandboxTier" });
+    fireEvent.click(tierBtn);
+    const fullOption = screen.getByRole("option", { name: /sandboxTierFull/ });
+    fireEvent.click(fullOption);
 
     expect(screen.getByText("sandboxSwitchTierTitle")).toBeTruthy();
     expect(api.install).not.toHaveBeenCalled();
@@ -198,7 +212,7 @@ describe("sandbox tiers in Setup and Settings", () => {
   });
 
   it("preselects Standard in Setup once its image is pinned (R16)", async () => {
-    await stubSandbox(makeStatus({ tier: null, selectedTier: "standard", tiers: PINNED_ALL_TIERS }));
+    await stubSandbox(makeStatus({ tier: null, tiers: PINNED_ALL_TIERS }));
     render(
       <Preferences
         settings={{ searchProvider: "auto", codePermissionMode: "ask", defaultEffort: "medium" } as AppSettings}
@@ -225,7 +239,6 @@ describe("sandbox disk management UI and limits", () => {
     expect(hits.map((hit) => hit.page.id)).toContain("storage");
     expect(hits.map((hit) => hit.page.id)).not.toContain("data");
   });
-
   it("renders storage stats, updates retention limits, and prunes expired items", async () => {
     const api = await stubSandbox(makeStatus(), makeReport({ overBudget: true, lowDiskWarn: true }));
     render(<SandboxStorageSection language="en" t={t} />);
@@ -314,5 +327,110 @@ describe("sandbox disk management UI and limits", () => {
     vi.stubGlobal("draggy", { sandbox: {} });
     render(<SandboxStorageSection language="en" t={t} />);
     expect(screen.getByText("sandboxStorageUnavailable")).toBeTruthy();
+  });
+});
+
+describe("request_sandbox_app tool, permissions, and approval card", () => {
+  it("always asks the user (even in auto/turbo) and denies in plan mode", () => {
+    expect(decide({ mode: "plan", tool: "request_sandbox_app" }).decision).toBe("deny");
+    expect(decide({ mode: "ask", tool: "request_sandbox_app" }).decision).toBe("ask");
+    expect(decide({ mode: "acceptEdits", tool: "request_sandbox_app" }).decision).toBe("ask");
+    expect(decide({ mode: "turbo", tool: "request_sandbox_app" }).decision).toBe("ask");
+    expect(decide({ mode: "auto", tool: "request_sandbox_app" }).decision).toBe("ask");
+  });
+
+  it("offers request_sandbox_app only when commandSandbox is vm", () => {
+    registerCommandTools();
+    const baseEnv = { webMode: "off" as const, codeExecution: false, libraryReady: false, hasFolder: true, canRunCommands: true };
+    const vmEnv: ToolEnvironment = { ...baseEnv, commandSandbox: "vm" };
+    const hostEnv: ToolEnvironment = { ...baseEnv, commandSandbox: "host" };
+    const macEnv: ToolEnvironment = { ...baseEnv, commandSandbox: "mac" };
+    expect(availableTools(vmEnv).map((tool) => tool.name)).toContain("request_sandbox_app");
+    expect(availableTools(hostEnv).map((tool) => tool.name)).not.toContain("request_sandbox_app");
+    expect(availableTools(macEnv).map((tool) => tool.name)).not.toContain("request_sandbox_app");
+  });
+
+  it("rejects invalid requests before approval and renders factual package list on ApprovalCard", () => {
+    expect(isValidDebianPackage("libreoffice-writer-nogui")).toBe(true);
+    expect(isValidDebianPackage("-y")).toBe(false);
+    expect(isValidDebianPackage("foo;rm -rf /")).toBe(false);
+    expect(buildSandboxAppApproval({ kind: "bogus", target: "office" })).toBeNull();
+    expect(buildSandboxAppApproval({ kind: "apt", target: "foo;rm -rf /" })).toBeNull();
+
+    // When Full tier is pinned, "Add to default sandbox" is offered; when unpinned, only session install is offered.
+    const unpinned = buildSandboxAppApproval({ kind: "pack", target: "office", reason: "convert report" });
+    expect(unpinned?.canSetDefault).toBe(false);
+
+    const pinned = buildSandboxAppApproval(
+      { kind: "pack", target: "office", reason: "convert report to PDF" },
+      { tiers: PINNED_ALL_TIERS },
+    );
+    expect(pinned?.canSetDefault).toBe(true);
+
+    const onAnswer = vi.fn();
+    const step: SearchStep = {
+      id: "s1",
+      type: "approval",
+      content: "approvalNeeded",
+      isComplete: false,
+      approval: {
+        id: "s1",
+        tool: "request_sandbox_app",
+        target: "office",
+        reason: "convert report to PDF",
+        kind: "sandboxApp",
+        appInstall: pinned!,
+      },
+    };
+    render(<ApprovalCard step={step} t={t} onAnswer={onAnswer} />);
+    expect(screen.getByText("approvalInstallApp")).toBeTruthy();
+    expect(screen.getByText("convert report to PDF")).toBeTruthy();
+    expect(screen.getByText(/libreoffice-writer-nogui/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /sandboxInstallForProject/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /sandboxAddToDefault/ }));
+    expect(onAnswer).toHaveBeenCalledWith("s1", "workspace");
+  });
+
+  it("calls sandbox.installApp with validated targets and approved scope", async () => {
+    registerCommandTools();
+    const api = await stubSandbox(makeStatus());
+    const ctx: ToolContext = {
+      workspaceId: "ws-1",
+      chatId: "chat-1",
+      signal: new AbortController().signal,
+      newId: () => "step-1",
+      pushStep: vi.fn(),
+      patchStep: vi.fn(),
+      syncSteps: vi.fn(),
+      t,
+      memo: new Map(),
+      settings: { sandboxNetwork: false } as AppSettings,
+    };
+    const vmEnv: ToolEnvironment = {
+      webMode: "off",
+      codeExecution: false,
+      libraryReady: false,
+      hasFolder: true,
+      canRunCommands: true,
+      commandSandbox: "vm",
+    };
+    const result = await runTool(
+      "request_sandbox_app",
+      { kind: "pack", target: "office", reason: "need soffice", __approvedScope: "default" },
+      ctx,
+      vmEnv,
+    );
+    await waitFor(() => expect(api.installApp).toHaveBeenCalledTimes(1));
+    expect(api.installApp).toHaveBeenCalledWith("ws-1", {
+      runId: "chat-1-step-1",
+      chatId: "chat-1",
+      chatFolder: false,
+      vmNetwork: false,
+      kind: "pack",
+      targets: ["office"],
+      scope: "default",
+    });
+    expect(String(result)).toContain("Installed libreoffice-writer-nogui");
+    expect(String(result)).toContain("this project's sandbox");
   });
 });

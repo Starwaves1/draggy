@@ -29,6 +29,7 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         vm: VmConfig {
             project: project.to_path_buf(),
             network,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         },
@@ -1150,4 +1151,149 @@ async fn a_hook_the_guest_adds_to_a_nested_repository_is_reported_as_changed() {
     assert!(notice.planted.is_empty(), "{notice:?}");
     vm.stop().await;
     assert!(nested.join(".git/hooks/post-checkout").exists());
+}
+
+/// Live KVM proof (R16 + S1 + S2 + N4): on a network-off, non-root, kept-layer VM,
+/// `snapshot.debian.org` is refused before approval, non-mirror hosts/POST/CONNECT stay 403
+/// during the lease, the host-controlled root install (`root: true, cwd: "/"`) installs `jq`
+/// and updates `/etc/draggy-tools.json`, `jq` works as the ordinary user, the gate recloses
+/// after drop, and `jq` persists across a VM restart in the project's kept layer.
+#[tokio::test]
+#[ignore = "requires internet access to snapshot.debian.org plus DRAGGY_KRUN_* and mke2fs"]
+async fn scoped_app_install_on_network_off_kept_layer_vm_installs_jq_and_persists() {
+    use draggy_tools::vm::PROXY_ENV;
+    use draggy_tools::vm::apps::{APT_MIRROR_HOSTS, build_apt_install_command};
+    use draggy_tools::vm::proxy::ProxyGate;
+
+    let project = tempfile::tempdir().expect("project");
+    let Some(mut cfg) = config(project.path(), false) else {
+        return;
+    };
+    let layer_dir = tempfile::tempdir().expect("layer dir");
+    let layer_path = layer_dir.path().join("layer.ext4");
+    let mke2fs = ["/usr/sbin/mke2fs", "/sbin/mke2fs", "mke2fs"]
+        .into_iter()
+        .find(|bin| std::path::Path::new(bin).is_file())
+        .unwrap_or("mke2fs");
+    let status = std::process::Command::new(mke2fs)
+        .args(["-q", "-t", "ext4", "-F"])
+        .arg(&layer_path)
+        .arg("512M")
+        .status()
+        .expect("runs mke2fs");
+    assert!(status.success(), "mke2fs failed: {status:?}");
+
+    let gate = ProxyGate::deny_all();
+    cfg.vm.proxy_gate = Some(gate.clone());
+    cfg.root_read_only = true;
+    cfg.layer = Some(layer_path.clone());
+
+    let vm = KrunSandbox::start(cfg.clone())
+        .await
+        .expect("network-off kept-layer VM boots");
+
+    // 0. Ordinary user runs non-root.
+    let who = run(&vm, "id -u", "").await;
+    assert_eq!(code(&who), Some(0), "{who:?}");
+    assert_ne!(
+        who.stdout.head.trim(),
+        "0",
+        "ordinary user must not be root"
+    );
+
+    // 1. Before approval, DenyAll refuses snapshot.debian.org with 403.
+    let probe = r#"python3 -c '
+import urllib.request, urllib.error
+req = urllib.request.Request("http://snapshot.debian.org/")
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://127.0.0.1:3128"}))
+try:
+    print(opener.open(req, timeout=15).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+'"#;
+    let before = run(&vm, probe, "").await;
+    assert_eq!(
+        before.stdout.head.trim(),
+        "403",
+        "before install: {before:?}"
+    );
+
+    // 2. Open scoped lease for APT_MIRROR_HOSTS: non-mirror/POST/CONNECT stay 403 while apt installs jq as root in `/`.
+    let lease = gate.allow_hosts(&APT_MIRROR_HOSTS);
+    let allowlist_check = r#"python3 -c '
+import socket, urllib.request, urllib.error
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://127.0.0.1:3128"}))
+def status(url, method="GET"):
+    req = urllib.request.Request(url, method=method)
+    try:
+        return opener.open(req, timeout=15).status
+    except urllib.error.HTTPError as e:
+        return e.code
+s = socket.create_connection(("127.0.0.1", 3128), timeout=10)
+s.sendall(b"CONNECT snapshot.debian.org:443 HTTP/1.1\r\nHost: snapshot.debian.org:443\r\n\r\n")
+buf = b""
+while b"\r\n" not in buf:
+    chunk = s.recv(64)
+    if not chunk:
+        break
+    buf += chunk
+conn_line = buf.decode("latin1").splitlines()[0]
+s.close()
+print(status("http://example.com/"), status("http://deb.debian.org/"), status("http://snapshot.debian.org/", "POST"), conn_line.split()[1])
+'"#;
+    let during = run(&vm, allowlist_check, "").await;
+    assert_eq!(
+        during.stdout.head.trim(),
+        "403 403 403 403",
+        "non-mirror/CONNECT/POST must stay blocked during lease: {during:?}"
+    );
+    let install_cmd = build_apt_install_command(&["jq".into()]).expect("valid package");
+    let install_req = ExecRequest {
+        command: install_cmd,
+        cwd: "/".into(),
+        env: PROXY_ENV
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        root: true,
+        output: None,
+    };
+    let installed = vm
+        .exec(
+            &install_req,
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("install completes");
+    drop(lease);
+    assert_eq!(
+        code(&installed),
+        Some(0),
+        "apt install jq failed: stdout={:?} stderr={:?}",
+        installed.stdout,
+        installed.stderr
+    );
+
+    // 3. Ordinary user sees jq and /etc/draggy-tools.json.
+    let ver = run(&vm, "jq --version", "").await;
+    assert_eq!(code(&ver), Some(0), "{ver:?}");
+    assert!(ver.stdout.head.trim().starts_with("jq-"), "{ver:?}");
+    let manifest = run(&vm, "cat /etc/draggy-tools.json", "").await;
+    assert_eq!(code(&manifest), Some(0), "{manifest:?}");
+    assert!(manifest.stdout.head.contains("\"jq\""), "{manifest:?}");
+
+    // 4. After lease drops, snapshot.debian.org is 403 again.
+    let after = run(&vm, probe, "").await;
+    assert_eq!(after.stdout.head.trim(), "403", "after install: {after:?}");
+    vm.stop().await;
+
+    // 5. Boot a second VM on the same kept layer: jq persists without reinstalling.
+    let vm2 = KrunSandbox::start(cfg)
+        .await
+        .expect("second VM boots on kept layer");
+    let ver2 = run(&vm2, "jq --version", "").await;
+    assert_eq!(code(&ver2), Some(0), "jq persisted in kept layer: {ver2:?}");
+    assert!(ver2.stdout.head.trim().starts_with("jq-"), "{ver2:?}");
+    vm2.stop().await;
 }

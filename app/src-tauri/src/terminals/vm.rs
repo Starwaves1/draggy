@@ -13,13 +13,17 @@ mod host {
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
     use std::time::Duration;
 
-    use draggy_tools::shell::{CommandRequest, run_in_vm};
+    use draggy_tools::shell::{CommandRequest, run_host_root_in_vm_scoped_hosts, run_in_vm};
     use draggy_tools::spawn::CancelToken;
+    use draggy_tools::vm::apps::{
+        APT_MIRROR_HOSTS, AppInstallKind, AppInstallScope, CURATED_PACKS,
+        build_apt_install_command, resolve_request,
+    };
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
     use draggy_tools::vm::setup::{
         Download, ImageKind, LOW_DISK_BLOCK_BYTES, LOW_DISK_WARN_BYTES, SandboxTier, Status,
-        all_tiers, free_bytes, save_selected_tier,
+        all_tiers, check_free_space, free_bytes, pinned_for_tier, save_selected_tier,
     };
     use draggy_tools::vm::storage::{
         StoragePolicy, delete_project_disk, inspect as inspect_storage, load_policy, now_ms,
@@ -37,6 +41,16 @@ mod host {
         pub shell: Option<String>,
         pub timeout: Option<f64>,
         pub network: bool,
+        pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
+    }
+
+    pub struct VmAppInstall {
+        pub run_id: String,
+        pub root: PathBuf,
+        pub network: bool,
+        pub kind: AppInstallKind,
+        pub targets: Vec<String>,
+        pub scope: AppInstallScope,
         pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
     }
 
@@ -106,6 +120,7 @@ mod host {
         status["tier"] = json!(installed_tier);
         status["selectedTier"] = json!(setup.tier());
         status["tiers"] = json!(all_tiers(kind));
+        status["packs"] = json!(CURATED_PACKS);
         let sandbox_dir = data_dir.join("sandbox");
         if let Some(free) = free_bytes(&sandbox_dir) {
             status["hostFreeBytes"] = json!(free);
@@ -252,6 +267,111 @@ mod host {
                 "report": storage_report(data_dir, resource_dir),
             }),
             Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub async fn install_app(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        req: VmAppInstall,
+    ) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        if current(&vms.setup).await != Status::Ready {
+            return json!({
+                "success": false,
+                "status": "unavailable",
+                "error": NOT_READY,
+            });
+        }
+        let resolved = match resolve_request(req.kind, &req.targets) {
+            Ok(res) => res,
+            Err(error) => {
+                return json!({ "success": false, "status": "failed", "error": error });
+            }
+        };
+        let sandbox_dir = data_dir.join("sandbox");
+        if let Err(error) = check_free_space(&sandbox_dir, 0) {
+            return json!({ "success": false, "status": "insufficient_disk", "error": error });
+        }
+        let command = match build_apt_install_command(&resolved.packages) {
+            Ok(cmd) => cmd,
+            Err(error) => {
+                return json!({ "success": false, "status": "failed", "error": error });
+            }
+        };
+
+        let cancel = CancelToken::new();
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.insert(req.run_id.clone(), cancel.clone());
+        }
+        let on_output = req.on_output;
+        // Host-controlled root helper in `/` (outside `/mnt/project`) with scoped mirror lease.
+        let result = run_host_root_in_vm_scoped_hosts(
+            &vms.pool,
+            &req.root,
+            req.network,
+            &APT_MIRROR_HOSTS,
+            command,
+            Some(600_000.0),
+            cancel,
+            Some(&|chunk: &str| on_output(chunk)),
+        )
+        .await;
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.remove(&req.run_id);
+        }
+        let git_notice = super::git_notice(&req.root).await;
+        match result {
+            Ok(output) if output.success => {
+                #[cfg(target_os = "linux")]
+                let kind = ImageKind::Disk;
+                #[cfg(windows)]
+                let kind = ImageKind::Tarball;
+                let mut updated_default_tier: Option<SandboxTier> = None;
+                if req.scope == AppInstallScope::Default
+                    && let Some(target_tier) = resolved.implies_tier
+                    && pinned_for_tier(target_tier, kind).is_some()
+                    && target_tier > vms.setup.tier()
+                    && vms
+                        .setup
+                        .stage_tier_default(target_tier, fetch)
+                        .await
+                        .is_ok()
+                {
+                    updated_default_tier = Some(target_tier);
+                }
+                json!({
+                    "success": true,
+                    "status": "installed",
+                    "packages": resolved.packages,
+                    "label": resolved.label,
+                    "scope": req.scope,
+                    "updatedDefaultTier": updated_default_tier,
+                    "output": output.output,
+                    "gitNotice": git_notice,
+                })
+            }
+            Ok(output) => json!({
+                "success": false,
+                "status": "failed",
+                "packages": resolved.packages,
+                "label": resolved.label,
+                "scope": req.scope,
+                "updatedDefaultTier": Value::Null,
+                "output": output.output,
+                "error": format!("Package installation exited with code {:?}.", output.exit_code),
+                "gitNotice": git_notice,
+            }),
+            Err(error) => json!({
+                "success": false,
+                "status": "failed",
+                "packages": resolved.packages,
+                "label": resolved.label,
+                "scope": req.scope,
+                "updatedDefaultTier": Value::Null,
+                "error": error.to_string(),
+                "gitNotice": git_notice,
+            }),
         }
     }
 
@@ -610,7 +730,7 @@ pub async fn prepare(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-pub use host::{VmRun, cancel, cancel_all, forget, run, stop_all};
+pub use host::{VmAppInstall, VmRun, cancel, cancel_all, forget, install_app, run, stop_all};
 
 #[cfg(not(any(target_os = "linux", windows)))]
 pub fn cancel(_run_id: &str) -> bool {

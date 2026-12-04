@@ -1,6 +1,7 @@
 //! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on Linux,
 //! Virtualization.framework on macOS, WSL containers on Windows. `pool` keeps one VM per project; issue #278 explains.
 
+pub mod apps;
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
@@ -43,6 +44,9 @@ pub struct VmConfig {
     /// Either way the guest has no network device. On, its commands reach public addresses through the host's proxy
     /// (`proxy.rs`) and `PROXY_ENV`, so only tools that honor proxy variables get out. Off, nothing gets out.
     pub network: bool,
+    /// Optional host-controlled proxy gate for network-off VMs (`ProxyGate::deny_all()` by default,
+    /// temporarily opened only to `APT_MIRROR_HOSTS` during approved `request_sandbox_app` installs).
+    pub proxy_gate: Option<proxy::ProxyGate>,
     pub vcpus: u8,
     pub ram_mib: u32,
 }

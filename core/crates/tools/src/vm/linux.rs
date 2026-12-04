@@ -616,6 +616,7 @@ mod tests {
         VmConfig {
             project: project.to_path_buf(),
             network: false,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         }

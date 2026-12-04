@@ -44,6 +44,7 @@ fn config(project: &Path, network: bool) -> Option<(VzConfig, TempDir)> {
         vm: VmConfig {
             project: project.to_path_buf(),
             network,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         },

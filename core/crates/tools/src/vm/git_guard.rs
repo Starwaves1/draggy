@@ -1266,6 +1266,7 @@ mod tests {
         let config = VmConfig {
             project: root.clone(),
             network: false,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         };

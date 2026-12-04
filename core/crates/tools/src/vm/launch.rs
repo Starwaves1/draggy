@@ -74,8 +74,7 @@ impl Drop for VmDir {
 }
 
 /// Serves each connection the guest makes to its proxy port, until the sandbox drops the task.
-pub(super) async fn accept(listener: UnixListener) {
-    let policy = Policy::default();
+pub(super) async fn accept(listener: UnixListener, policy: Policy) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {

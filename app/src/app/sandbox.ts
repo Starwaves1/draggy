@@ -49,6 +49,11 @@ export function useSandbox(): SandboxState {
   return useSyncExternalStore(subscribe, () => state);
 }
 
+/** Synchronous snapshot of the latest host sandbox status. */
+export function currentSandboxStatus(): SandboxStatus {
+  return state.status;
+}
+
 export async function refreshSandbox(): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api) return;

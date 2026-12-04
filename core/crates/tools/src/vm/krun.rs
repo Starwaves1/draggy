@@ -11,6 +11,7 @@ use tokio::task::JoinSet;
 
 use super::git_guard;
 use super::launch::{VmDir, accept, drain, git_mounts, guest_user};
+use super::proxy::Policy;
 use super::{
     ExecOutput, ExecRequest, PROXY_ENV, Sandbox, SandboxError, VmConfig, guest_request, wire,
 };
@@ -70,9 +71,13 @@ impl Sandbox for KrunSandbox {
         let mut proxy = JoinSet::new();
         let mut proxy_spec = serde_json::Value::Null;
         let mut proxy_port = 0;
-        if config.vm.network {
+        if config.vm.network || config.vm.proxy_gate.is_some() {
             let path = dir.0.join("proxy.sock");
-            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?));
+            let policy = match config.vm.proxy_gate.clone() {
+                Some(gate) if !config.vm.network => Policy::with_gate(gate),
+                _ => Policy::default(),
+            };
+            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?, policy));
             proxy_spec = serde_json::json!({"port": PROXY_PORT, "socket": path});
             proxy_port = PROXY_PORT;
         }
@@ -220,6 +225,7 @@ mod tests {
             vm: VmConfig {
                 project: dir.path().into(),
                 network: false,
+                proxy_gate: None,
                 vcpus: 1,
                 ram_mib: 512,
             },
@@ -242,6 +248,7 @@ mod tests {
             vm: VmConfig {
                 project: dir.path().into(),
                 network: false,
+                proxy_gate: None,
                 vcpus: 1,
                 ram_mib: 512,
             },

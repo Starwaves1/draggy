@@ -29,6 +29,7 @@ async fn a_start_dropped_midway_leaves_no_container() {
         vm: VmConfig {
             project: project.path().to_path_buf(),
             network: false,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         },

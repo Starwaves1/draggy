@@ -81,7 +81,8 @@ pub struct WslcSandbox {
     name: String,
     runs: AtomicU32,
     stopped: bool,
-    /// Keeps the relay running while the network is on.
+    network: bool,
+    /// Keeps the relay running while the network is on or a scoped proxy gate is attached.
     relay: Option<JoinHandle<()>>,
     relay_pid: Arc<AtomicU32>,
     /// Holds a worktree's pointer copy while the container has it mounted.
@@ -134,16 +135,21 @@ impl Sandbox for WslcSandbox {
             name,
             runs: AtomicU32::new(0),
             stopped: false,
+            network: config.vm.network,
             relay: None,
             relay_pid: Arc::new(AtomicU32::new(0)),
             _pointer: pointer,
         };
-        if config.vm.network {
+        if config.vm.network || config.vm.proxy_gate.is_some() {
             let relay = start_relay(&sandbox.name)
                 .await
                 .map_err(|error| SandboxError::Boot(format!("the network relay: {error}")))?;
             let (name, pid) = (sandbox.name.clone(), sandbox.relay_pid.clone());
-            sandbox.relay = Some(tokio::spawn(keep_relay(relay, name, pid)));
+            let policy = match config.vm.proxy_gate.clone() {
+                Some(gate) if !config.vm.network => Policy::with_gate(gate),
+                _ => Policy::default(),
+            };
+            sandbox.relay = Some(tokio::spawn(keep_relay(relay, name, pid, policy)));
         }
         Ok(sandbox)
     }
@@ -154,7 +160,7 @@ impl Sandbox for WslcSandbox {
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
-        let guest = with_proxy(guest_request(request)?, self.relay.is_some());
+        let guest = with_proxy(guest_request(request)?, self.network);
         let run = self.runs.fetch_add(1, Ordering::Relaxed).to_string();
         let args = exec_args(&self.name, &guest, &run);
         let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &args, |_| {})
@@ -298,9 +304,8 @@ async fn start_relay(name: &str) -> io::Result<Child> {
 }
 
 /// Serves connections until the sandbox stops, starting the relay again whenever it exits.
-async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
+async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>, policy: Policy) {
     // One policy for the sandbox's life, since each holds a connection budget.
-    let policy = Policy::default();
     loop {
         pid.store(child.id().unwrap_or(0), Ordering::Relaxed);
         if let (Some(from), Some(to)) = (child.stdout.take(), child.stdin.take()) {
@@ -587,6 +592,7 @@ mod tests {
             vm: VmConfig {
                 project: PathBuf::from(r"C:\Users\me\my project"),
                 network,
+                proxy_gate: None,
                 vcpus: 2,
                 ram_mib: 1024,
             },

@@ -394,6 +394,7 @@ export default function AppShell({
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, active.permissionMode === "auto"),
     sandboxNetwork: effectiveSettings.sandboxNetwork === true,
+    sandboxTier: sandbox.status.tier ?? undefined,
     canElevate:
       mode === "code" && active.permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
     libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
