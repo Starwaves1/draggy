@@ -150,22 +150,28 @@ impl Sandbox for WslcSandbox {
         let mut started = RunGuard {
             args: Some(end_args(&name, kept.is_some())),
             held: kept,
+            calls: None,
         };
-        if started.held.is_some() {
-            let args = create_args(&name, &config, &volumes)?;
-            open_container(WSLC.as_path(), &name, &args).await?;
+        // A killed wslc still finishes its work in WSL, so the calls run on their own and the guard waits for them.
+        let calls = if started.held.is_some() {
+            let (args, name) = (create_args(&name, &config, &volumes)?, name.clone());
+            tokio::spawn(async move { open_container(WSLC.as_path(), &name, &args).await })
         } else {
             let args = start_args(&name, &config, &volumes)?;
-            let output = call(WSLC.as_path(), &args, ANSWER)
-                .await
-                .map_err(SandboxError::Boot)?;
-            if !output.status.success() {
-                // A failed `wslc run` can still leave the container running.
-                started.args = None;
-                let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
-                return Err(SandboxError::Boot(failure(&output.stderr)));
-            }
-        }
+            tokio::spawn(async move {
+                match call(WSLC.as_path(), &args, ANSWER).await {
+                    Ok(output) if output.status.success() => Ok(()),
+                    // A failed `wslc run` can still leave the container running; the guard removes it.
+                    Ok(output) => Err(SandboxError::Boot(failure(&output.stderr))),
+                    Err(error) => Err(SandboxError::Boot(error)),
+                }
+            })
+        };
+        started
+            .calls
+            .insert(calls)
+            .await
+            .map_err(|error| SandboxError::Boot(error.to_string()))??;
         started.args = None;
         let kept = started.held.take();
         let mut sandbox = Self {
@@ -202,6 +208,7 @@ impl Sandbox for WslcSandbox {
         let mut guard = RunGuard {
             args: Some(kill_args(&self.name, &run)),
             held: None,
+            calls: None,
         };
         if let Some(mut stdin) = child.stdin.take() {
             let command = request.command.clone();
@@ -277,7 +284,11 @@ impl Drop for WslcSandbox {
         }
         // A dropped sandbox stands in for a cancelled task; the container is not our child, so end it by name.
         if !self.stopped {
-            detach(end_args(&self.name, self.kept.is_some()), self.kept.take());
+            detach(
+                end_args(&self.name, self.kept.is_some()),
+                self.kept.take(),
+                None,
+            );
         }
     }
 }
@@ -310,12 +321,14 @@ struct RunGuard {
     args: Option<Vec<String>>,
     /// A kept container's lock, let go only once the stop ended, so the next start never races it.
     held: Option<Held>,
+    /// A dropped start's wslc calls, which end before `args` runs.
+    calls: Option<JoinHandle<Result<(), SandboxError>>>,
 }
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
         if let Some(args) = self.args.take() {
-            detach(args, self.held.take());
+            detach(args, self.held.take(), self.calls.take());
         }
     }
 }
@@ -492,16 +505,23 @@ pub fn boot_failed(said: &str) -> bool {
         .any(|word| BOOT_FAILED.contains(&word))
 }
 
-/// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait. `held` goes when it ends.
-fn detach(args: Vec<String>, held: Option<Held>) {
+/// Runs wslc once `calls` ended and lets it finish on its own, for cleanup from `Drop`, which cannot wait. `held` goes
+/// when it ends.
+fn detach(
+    args: Vec<String>,
+    held: Option<Held>,
+    calls: Option<JoinHandle<Result<(), SandboxError>>>,
+) {
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        let _guard = runtime.enter();
-        if let Ok(mut child) = spawn::spawn_hidden(WSLC.as_path(), &args, |_| {}) {
-            runtime.spawn(async move {
+        runtime.spawn(async move {
+            if let Some(calls) = calls {
+                let _ = calls.await;
+            }
+            if let Ok(mut child) = spawn::spawn_hidden(WSLC.as_path(), &args, |_| {}) {
                 let _ = child.wait().await;
-                drop(held);
-            });
-        }
+            }
+            drop(held);
+        });
     }
 }
 
