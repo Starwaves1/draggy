@@ -1081,6 +1081,15 @@ mod tests {
         assert!(calls[2].starts_with("create --name draggy-project-k-1"));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_inspect_that_failed_never_removes_the_container() {
+        let (result, calls) = opened("Erreur non spécifiée").await;
+        let error = result.expect_err("the boot fails");
+        assert!(matches!(error, SandboxError::Boot(_)), "{error}");
+        assert_eq!(calls.lines().count(), 1, "only the inspect: {calls}");
+    }
+
     #[tokio::test]
     async fn a_second_holder_of_a_projects_container_is_refused() {
         let dir = tempfile::tempdir().expect("temp dir");
