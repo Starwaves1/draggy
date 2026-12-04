@@ -1536,6 +1536,7 @@ export type SandboxStatus =
         | "noLauncher"
         | "noLibkrun"
         | "noZstd"
+        | "noMke2fs"
         | "noWsl"
         | "wslOld"
         | "noVirtualization"

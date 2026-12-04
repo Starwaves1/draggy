@@ -147,6 +147,10 @@ fn unavailable(reason: Unavailable) -> String {
             "the sandbox is not set up yet, and zstd, which unpacks its download, is not installed"
                 .to_owned()
         }
+        Unavailable::NoMke2fs => {
+            "mke2fs, which makes each project's sandbox disk, is not installed; install e2fsprogs"
+                .to_owned()
+        }
         Unavailable::NoWsl => "WSL is not installed".to_owned(),
         Unavailable::WslOld => "WSL is too old for containers".to_owned(),
         Unavailable::NoVirtualization => {
@@ -160,7 +164,7 @@ fn unavailable(reason: Unavailable) -> String {
     }
 }
 
-/// Said once, by the run that deleted the disks made from the previous image.
+/// Said once after a sweep deleted the layers made on the previous image.
 #[cfg(target_os = "linux")]
 const FRESH_IMAGE: &str = "The sandbox image was updated, so every project's sandbox starts fresh. Packages installed there before are gone.";
 
@@ -179,7 +183,8 @@ pub fn open(
     #[cfg(target_os = "linux")]
     {
         setup.sweep_runs();
-        if setup.sweep_projects() {
+        setup.sweep_projects();
+        if setup.take_image_notice() {
             notices.line(FRESH_IMAGE);
         }
     }

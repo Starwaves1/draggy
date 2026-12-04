@@ -56,11 +56,11 @@ mod host {
             let setup = {
                 let launcher = super::super::sandbox::find_launcher(resource_dir, LAUNCHER);
                 let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
-                // Chats without a project, in the storage's chats folder, keep a throwaway disk.
+                // Chats without a project, in the storage's chats folder, get a throwaway layer.
                 let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir)
                     .with_throwaway(data_dir.join("chats"));
                 setup.sweep_runs();
-                // The chat says so once the renderer shows the notice; until then the sweep logs it.
+                // A new image leaves a mark for the chat's one notice, which the CLI also takes.
                 setup.sweep_projects();
                 Arc::new(setup)
             };
@@ -214,13 +214,13 @@ mod host {
         }
     }
 
-    /// Stops a removed project's VM and deletes its kept disk. Windows containers are not kept per project yet.
+    /// Stops a removed project's VM and deletes its kept layer. Windows containers are not kept per project yet.
     pub async fn forget(data_dir: &Path, resource_dir: Option<&Path>, root: &Path) {
         #[cfg(target_os = "linux")]
         {
             let vms = vms(data_dir, resource_dir);
             if let Err(error) = vms.setup.reset(&vms.pool, root).await {
-                tracing::warn!(target: "tools.vm", %error, "the removed project's sandbox disk was kept");
+                tracing::warn!(target: "tools.vm", %error, "the removed project's sandbox layer was kept");
             }
         }
         #[cfg(windows)]
