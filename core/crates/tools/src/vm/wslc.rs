@@ -116,14 +116,20 @@ impl Sandbox for WslcSandbox {
         };
         let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
+        // Until `Self` owns the name, a boot dropped by Stop or a time limit removes what `wslc run` may have started.
+        let mut started = RunGuard {
+            args: Some(remove_args(&name)),
+        };
         let output = call(WSLC.as_path(), &args, ANSWER)
             .await
             .map_err(SandboxError::Boot)?;
         if !output.status.success() {
             // A failed `wslc run` can still leave the container running.
+            started.args = None;
             let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
+        started.args = None;
         let mut sandbox = Self {
             name,
             runs: AtomicU32::new(0),
@@ -257,7 +263,8 @@ impl Drop for HostDir {
     }
 }
 
-/// Kills the run in the container unless disarmed, for an exec future dropped before it ended, as by a timeout.
+/// Runs `wslc` with `args` unless disarmed: kills a run whose exec future was dropped, as by a timeout, or removes a
+/// container whose start was dropped.
 struct RunGuard {
     args: Option<Vec<String>>,
 }
