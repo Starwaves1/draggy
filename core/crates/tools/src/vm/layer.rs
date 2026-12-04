@@ -23,6 +23,7 @@ const LAYER: &str = "layer.ext4";
 const MISSING: &str = "missing-since";
 /// Beside the project folders while no notice has said that a new image started every project over.
 const IMAGE_CHANGED: &str = "image-changed";
+const MISSING_META: &str = "missing, so the layer beside it is kept; delete its folder to start this project's sandbox over";
 const NEWER: &str =
     "this project's sandbox was made by a newer version of Draggy; update Draggy to use it here";
 
@@ -124,18 +125,25 @@ impl ProjectLayer {
         let boot = |error: io::Error| SandboxError::Boot(error.to_string());
         let _held = self.hold().await.map_err(boot)?;
         let layer = self.layer();
+        // Nothing is lost by starting over only when there is no layer.
+        let kept = !matches!(layer.try_exists(), Ok(false));
+        let unreadable = |error: &dyn std::fmt::Display| {
+            let path = self.folder().join(META);
+            SandboxError::Boot(format!("{}: {error}", path.display()))
+        };
         let meta = match self.meta() {
             Ok(meta) => meta,
-            // Nothing is lost by starting over when there is no layer.
-            Err(_) if matches!(layer.try_exists(), Ok(false)) => None,
-            Err(error) => {
-                let path = self.folder().join(META);
-                return Err(SandboxError::Boot(format!("{}: {error}", path.display())));
-            }
+            Err(_) if !kept => None,
+            Err(error) => return Err(unreadable(&error)),
         };
         match meta.map(|meta| age(&meta, image)) {
-            Some(Age::Current) if layer.is_file() => return Ok(layer),
+            Some(Age::Current) if layer.is_file() => {
+                // In use, so not missing: a later sweep that finds the folder gone counts from then.
+                let _ = std::fs::remove_file(self.folder().join(MISSING));
+                return Ok(layer);
+            }
             Some(Age::Newer) => return Err(SandboxError::Boot(NEWER.into())),
+            None if kept => return Err(unreadable(&MISSING_META)),
             _ => {}
         }
         self.remove().map_err(|error| match error.kind() {
@@ -263,6 +271,9 @@ pub(super) async fn format(mke2fs: &Path, path: &Path) -> io::Result<()> {
         _ => {}
     }
     let size = format!("{LAYER_KIB}k");
+    // The image's ext4 features but orphan_file, which mke2fs before 1.47 lacks; never the host's mke2fs.conf.
+    let features = "none,has_journal,ext_attr,resize_inode,dir_index,filetype,extent,64bit,flex_bg,sparse_super,\
+                    large_file,huge_file,dir_nlink,extra_isize,metadata_csum,metadata_csum_seed";
     let made = super::linux::run_tool(
         mke2fs,
         &[
@@ -270,6 +281,12 @@ pub(super) async fn format(mke2fs: &Path, path: &Path) -> io::Result<()> {
             "-F".as_ref(),
             "-t".as_ref(),
             "ext4".as_ref(),
+            "-O".as_ref(),
+            features.as_ref(),
+            "-b".as_ref(),
+            "4096".as_ref(),
+            "-I".as_ref(),
+            "256".as_ref(),
             "-m".as_ref(),
             "0".as_ref(),
             // The guest's root owns the layer, and the host writes only metadata now, so the file stays small.
@@ -545,6 +562,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_layer_used_while_its_folder_was_counted_missing_starts_the_count_over() {
+        let world = world("0");
+        let path = world.prepare().await.expect("made");
+        let image = world.image.clone();
+        std::fs::remove_dir(&world.project).expect("drive unplugged");
+        sweep(&world.projects, &image, day(0));
+        // Plugged in again and used, with no sweep in between, as in one long app session.
+        std::fs::create_dir(&world.project).expect("plugged in");
+        world.prepare().await.expect("used");
+        std::fs::remove_dir(&world.project).expect("unplugged again");
+        sweep(&world.projects, &image, day(31));
+        assert!(path.exists(), "used on day 0, so not missing for 30 days");
+        sweep(&world.projects, &image, day(62));
+        assert!(
+            !path.exists(),
+            "missing for 31 days since the count started over"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_layer_without_its_project_json_is_kept_and_stops_the_boot() {
+        let world = world("0");
+        let path = world.prepare().await.expect("made");
+        std::fs::write(&path, "installed").expect("the guest writes");
+        std::fs::remove_file(world.projects.join(key(&world.project)).join(META)).expect("rm");
+        let error = world.prepare().await.expect_err("refused");
+        assert!(error.to_string().contains(META), "{error}");
+        sweep(&world.projects, &world.image, day(90));
+        assert_eq!(std::fs::read_to_string(&path).expect("kept"), "installed");
+    }
+
+    #[tokio::test]
     async fn a_folder_that_cannot_be_checked_is_not_missing() {
         let world = world("0");
         // A loop stands in for a share that is down: looking fails with an error, not with "not found".
@@ -583,6 +632,22 @@ mod tests {
         vm.unlock().expect("unlocks");
         world.layer().delete().expect("deleted once the VM is gone");
         assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn the_layers_features_are_pinned_not_taken_from_the_host() {
+        let world = world("0");
+        crate::spawn::write_program(
+            &world.mke2fs,
+            "#!/bin/sh\nfor arg; do file=$last; last=$arg; done\necho \"$*\" > \"$file\"\n",
+        );
+        let path = world.dir.path().join("layer.ext4");
+        format(&world.mke2fs, &path).await.expect("made");
+        let args = std::fs::read_to_string(&path).expect("the arguments");
+        assert!(
+            args.contains("-O none,has_journal,") && args.contains("-b 4096 -I 256"),
+            "{args}"
+        );
     }
 
     #[tokio::test]
