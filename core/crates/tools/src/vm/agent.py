@@ -65,14 +65,18 @@ def mountpoint(path):
 
 
 def trim(path):
-    """Gives blocks freed since the last boot back to the host's layer file. A failed trim only costs space."""
-    fd = os.open(path, os.O_RDONLY)
+    """Gives blocks freed since the last boot back to the host's layer file, in a grandchild so the boot never waits
+    for it. It runs only this function, with full rights since FITRIM needs them. A failed trim only costs space."""
+    child = os.fork()
+    if child:
+        os.waitpid(child, 0)
+        return
     try:
-        fcntl.ioctl(fd, FITRIM, struct.pack("QQQ", 0, 2**64 - 1, 0))
+        if os.fork() == 0:
+            fcntl.ioctl(os.open(path, os.O_RDONLY), FITRIM, struct.pack("QQQ", 0, 2**64 - 1, 0))
     except OSError:
         pass
-    finally:
-        os.close(fd)
+    os._exit(0)
 
 
 def devices():
