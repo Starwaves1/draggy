@@ -1040,6 +1040,7 @@ mod tests {
         (result, std::fs::read_to_string(log).unwrap_or_default())
     }
 
+    #[cfg(unix)]
     fn spec_label() -> String {
         let args = create_args("draggy-project-k-1", &config(false), &[]).expect("args");
         after(&args, "--label").concat()
