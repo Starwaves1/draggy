@@ -29,9 +29,8 @@ static WSLC: LazyLock<PathBuf> = LazyLock::new(wslc_path);
 /// Where the tests that start a sandbox put their fake.
 #[cfg(test)]
 static WSLC: LazyLock<PathBuf> = LazyLock::new(|| {
-    std::env::temp_dir()
-        .join(format!("draggy-fake-wslc-{}", std::process::id()))
-        .join("wslc.exe")
+    let dir = tempfile::tempdir().expect("temp dir");
+    dir.keep().join("wslc.exe")
 });
 /// Where a worktree's repository appears in the container.
 const GUEST_GIT: &str = "/mnt/git";
