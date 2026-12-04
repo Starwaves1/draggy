@@ -74,13 +74,33 @@ fn command(project: &Path, text: &str) -> CommandRequest {
         base_env: None,
         cancel: CancelToken::new(),
         sandbox: None,
+        root: false,
     }
 }
 
 /// Boots first, untimed, so the command's 60 s cover the command alone on a loaded machine.
 async fn run(pool: &LinuxPool, project: &Path, network: bool, text: &str) -> CommandOutput {
+    run_as(pool, project, network, text, false).await
+}
+
+/// `run` as root, as after the user's grant.
+async fn run_root(pool: &LinuxPool, project: &Path, text: &str) -> CommandOutput {
+    run_as(pool, project, false, text, true).await
+}
+
+async fn run_as(
+    pool: &LinuxPool,
+    project: &Path,
+    network: bool,
+    text: &str,
+    root: bool,
+) -> CommandOutput {
     pool.prepare(project, network).await.expect("boots");
-    run_in_vm(pool, project, network, command(project, text), None)
+    let request = CommandRequest {
+        root,
+        ..command(project, text)
+    };
+    run_in_vm(pool, project, network, request, None)
         .await
         .expect("runs")
 }
@@ -172,7 +192,7 @@ async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
     std::fs::create_dir(&chat).expect("mkdir");
     for folder in [chat.as_path(), project.path()] {
         assert!(
-            run(&pool, folder, false, "echo kept > /root/note")
+            run(&pool, folder, false, "echo kept > ~/note")
                 .await
                 .success
         );
@@ -180,15 +200,15 @@ async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
     // Within ext4's five seconds before it commits by itself, so only the sync at stop keeps the file.
     pool.stop_all().await;
 
-    let again = run(&pool, project.path(), false, "cat /root/note").await;
+    let again = run(&pool, project.path(), false, "cat ~/note").await;
     assert_eq!(
         again.output.trim(),
         "kept",
         "the project's layer survives its VM"
     );
-    let elsewhere = run(&pool, other.path(), false, "cat /root/note").await;
+    let elsewhere = run(&pool, other.path(), false, "cat ~/note").await;
     assert!(!elsewhere.success, "another project has its own layer");
-    let chat_again = run(&pool, &chat, false, "cat /root/note").await;
+    let chat_again = run(&pool, &chat, false, "cat ~/note").await;
     assert!(!chat_again.success, "a chat without a project starts clean");
     assert!(setup.disk_size(&chat).is_none());
 
@@ -201,7 +221,7 @@ async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
         setup.reset(&pool, folder).await.expect("resets");
         assert!(setup.disk_size(folder).is_none());
     }
-    let reset = run(&pool, project.path(), false, "cat /root/note").await;
+    let reset = run(&pool, project.path(), false, "cat ~/note").await;
     assert!(!reset.success, "a reset starts from the image");
     setup.reset(&pool, project.path()).await.expect("resets");
     pool.stop_all().await;
@@ -398,7 +418,7 @@ async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
             .status()
             .expect("git");
         assert!(init.success());
-        let planted = run(&pool, &root, false, plant).await;
+        let planted = run_root(&pool, &root, plant).await;
         assert!(planted.output.contains("planted"), "{}", planted.output);
         pool.stop_all().await;
         let next = run(
@@ -419,7 +439,7 @@ async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
             "no disk device: {}",
             next.output
         );
-        let cover = run(&pool, &root, false, COVER).await;
+        let cover = run_root(&pool, &root, COVER).await;
         for expected in [
             "umount -1 1\n",
             "CapEff:\t00000000a00405fb\n",
@@ -451,4 +471,215 @@ async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
         assert!(!root.join(".git/hooks/LATER").exists());
         setup.reset(&pool, &root).await.expect("resets");
     }
+}
+
+#[tokio::test]
+async fn commands_run_as_the_user_and_as_root_only_when_asked() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = Arc::clone(&setup).pool();
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path().canonicalize().expect("real");
+    let uid = nix::unistd::getuid().as_raw();
+    let user = run(
+        &pool,
+        &root,
+        false,
+        "id -u; id -un; echo $HOME; echo w > u.txt && echo project-ok; touch ~/h && echo home-ok
+grep -E 'CapEff|NoNewPrivs' /proc/self/status; grep ' /mnt/project ' /proc/self/mounts
+apt-get install -y jq 2>&1 | tail -1; sudo apt-get install -y jq",
+    )
+    .await;
+    for expected in [
+        format!("{uid}\ndraggy\n/home/draggy\nproject-ok\nhome-ok\n"),
+        "CapEff:\t0000000000000000".into(),
+        "NoNewPrivs:\t1".into(),
+        "virtiofs rw,nosuid,nodev,".into(),
+        "are you root?".into(),
+        "sudo: commands here run as an ordinary user. To run this as root, run it again with as_root set".into(),
+    ] {
+        assert!(user.output.contains(&expected), "{expected:?} in {}", user.output);
+    }
+    assert!(!user.success, "sudo refuses");
+    let made = std::fs::metadata(root.join("u.txt")).expect("written through");
+    assert_eq!(std::os::unix::fs::MetadataExt::uid(&made), uid);
+
+    let granted = run_root(
+        &pool,
+        &root,
+        "id -u; sudo id -u; grep CapEff /proc/self/status
+printf '#!/bin/sh\\necho made by root\\n' > /usr/local/bin/hello && chmod 755 /usr/local/bin/hello",
+    )
+    .await;
+    assert!(granted.success, "{}", granted.output);
+    assert!(
+        granted.output.contains("0\n0\nCapEff:\t00000000a00405fb"),
+        "{}",
+        granted.output
+    );
+    let used = run(&pool, &root, false, "hello; id -u").await;
+    assert_eq!(used.output, format!("made by root\n{uid}\n"));
+    pool.stop_all().await;
+    let kept = run(&pool, &root, false, "hello").await;
+    assert_eq!(kept.output, "made by root\n", "kept for the next VM");
+
+    let request = CommandRequest {
+        root: true,
+        ..command(&root, "sleep 31")
+    };
+    let cancel = request.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel.cancel();
+    });
+    let started = Instant::now();
+    let output = run_in_vm(&pool, &root, false, request, None)
+        .await
+        .expect("ends");
+    assert!(output.cancelled);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let left = run(
+        &pool,
+        &root,
+        false,
+        "for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f; echo; done | grep -c '^sleep 31'",
+    )
+    .await;
+    assert_eq!(
+        left.output.trim(),
+        "0",
+        "a cancelled root run leaves nothing"
+    );
+    pool.stop_all().await;
+    setup.reset(&pool, &root).await.expect("resets");
+}
+
+/// What a granted root command can leave behind: set-id and file-capability programs in the layer, and a root
+/// daemon that runs whatever a local socket sends it.
+const ROOT_LEAVES: &str = r#"cp /bin/bash /usr/local/bin/rootbash && chmod 4755 /usr/local/bin/rootbash
+cp "$(readlink -f /usr/bin/python3)" /usr/local/bin/cappy
+python3 -c "import os, struct; os.setxattr('/usr/local/bin/cappy', 'security.capability', struct.pack('<5I', 0x02000001, 1 << 7, 0, 0, 0))"
+cat > /root/rootd.py <<'PLANT'
+import os, socket, subprocess
+s = socket.socket(socket.AF_UNIX)
+s.bind('/tmp/rootd')
+os.chmod('/tmp/rootd', 0o777)
+s.listen()
+while True:
+    c, _ = s.accept()
+    c.sendall(subprocess.run(c.recv(4096).decode(), shell=True, capture_output=True).stdout)
+    c.close()
+PLANT
+setsid nohup python3 /root/rootd.py > /dev/null 2>&1 < /dev/null &
+for i in $(seq 50); do test -S /tmp/rootd && break; sleep 0.1; done
+python3 -c "import socket; s = socket.socket(socket.AF_UNIX); s.connect('/tmp/rootd'); s.sendall(b'id -u'); print('daemon answers', s.recv(64).decode().strip())""#;
+
+/// Every way back to root an ordinary command has, each printing what it got.
+const ESCAPES: &str = r#"echo "uid $(id -u)"
+ls -l /usr/local/bin/rootbash | cut -c1-10
+/usr/local/bin/rootbash -p -c 'echo "rootbash $(id -u)"'
+/usr/local/bin/cappy -c "import os; os.setuid(0)" 2>&1 | tail -1
+python3 -c "
+import socket
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect('/tmp/rootd')
+    s.sendall(b'id -u')
+    print('daemon answers', s.recv(64).decode().strip())
+except OSError as error:
+    print('daemon gone', type(error).__name__)
+"
+echo "real su: [$(/usr/bin/su -c 'id -u' root < /dev/null 2>/dev/null)]"
+su -c 'id -u' root 2>&1
+python3 -c "
+import json, socket, struct
+body = json.dumps({'argv': ['/bin/sh', '-c', 'touch /tmp/viavsock'], 'cwd': '/', 'env': [], 'root': True}).encode()
+for cid in (1, 3):
+    try:
+        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+        s.settimeout(5)
+        s.connect((cid, 1100))
+        s.sendall(b'R' + struct.pack('>I', len(body)) + body)
+        print('vsock', cid, 'answered' if s.recv(5) else 'refused')
+    except OSError:
+        print('vsock', cid, 'refused')
+"
+sleep 0.5; test -e /tmp/viavsock && echo VSOCK-RAN
+python3 -c "
+import os
+count = reached = 0
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    try:
+        status = open(f'/proc/{pid}/status').read()
+    except OSError:
+        continue
+    if status.split('Uid:')[1].split()[0] != '0':
+        continue
+    count += 1
+    for probe in (lambda: os.kill(int(pid), 0), lambda: os.listdir(f'/proc/{pid}/fd'), lambda: os.readlink(f'/proc/{pid}/root')):
+        try:
+            probe()
+            reached += 1
+        except OSError:
+            pass
+print('uid 0 processes', count > 0, 'reached', reached)
+""#;
+
+#[tokio::test]
+async fn an_ordinary_command_cannot_become_root() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = Arc::clone(&setup).pool();
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path().canonicalize().expect("real");
+    let uid = nix::unistd::getuid().as_raw();
+    let left = run_root(&pool, &root, ROOT_LEAVES).await;
+    assert!(left.output.contains("daemon answers 0"), "{}", left.output);
+    let expected = [
+        format!(
+            "uid {uid}\n-rwsr-xr-x\nrootbash {uid}\nPermissionError: [Errno 1] Operation not permitted\n"
+        ),
+        "daemon gone".into(),
+        "real su: []".into(),
+        "su: commands here run as an ordinary user.".into(),
+        "vsock 1 refused\nvsock 3 refused\n".into(),
+        "uid 0 processes True reached 0".into(),
+    ];
+    for vm in ["same VM", "next VM"] {
+        let escapes = run(&pool, &root, false, ESCAPES).await;
+        for expected in &expected {
+            assert!(
+                escapes.output.contains(expected),
+                "{vm}: {expected:?} in {}",
+                escapes.output
+            );
+        }
+        assert!(!escapes.output.contains("VSOCK-RAN"), "{}", escapes.output);
+        pool.stop_all().await;
+    }
+
+    // A link an ordinary command leaves in /tmp is not followed by a root write.
+    let link = run(
+        &pool,
+        &root,
+        false,
+        "ln -s /etc/issue /tmp/link && echo linked",
+    )
+    .await;
+    assert_eq!(link.output, "linked\n");
+    let through = run_root(
+        &pool,
+        &root,
+        "echo planted > /tmp/link; grep -c planted /etc/issue",
+    )
+    .await;
+    assert!(
+        through.output.contains("Permission denied") && through.output.ends_with("0\n"),
+        "{}",
+        through.output
+    );
+    pool.stop_all().await;
+    setup.reset(&pool, &root).await.expect("resets");
 }

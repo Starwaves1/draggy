@@ -69,6 +69,9 @@ pub struct ExecRequest {
     pub command: String,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Runs as root in the guest; otherwise as the ordinary user. Only the host sets it. The Windows backend runs
+    /// every command as root for now.
+    pub root: bool,
     /// Gets the output live, in order, in chunks of at most 64 KiB; past `OUTPUT_CHUNKS` behind, chunks are skipped
     /// and a one-line marker says how many bytes. The returned output is still captured whole, within the limits.
     pub output: Option<mpsc::Sender<(Stream, String)>>,
@@ -147,8 +150,8 @@ pub trait Sandbox: Sized {
 
     fn start(config: Self::Config) -> impl Future<Output = Result<Self, SandboxError>> + Send;
 
-    /// Cancel kills the run's process group in the guest. A process that left the group with setsid lives on
-    /// until the VM stops.
+    /// Cancel kills the run's process group in the guest. A process an ordinary run started with setsid lives on
+    /// until the VM stops; nothing a root run started outlives it.
     fn exec(
         &self,
         request: &ExecRequest,
@@ -180,6 +183,7 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
         argv: vec!["/bin/sh".into(), "-c".into(), request.command.clone()],
         cwd,
         env: request.env.clone(),
+        root: request.root,
     })
 }
 

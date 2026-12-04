@@ -737,6 +737,7 @@ mod tests {
             argv: vec![],
             cwd: "/mnt/project/src".into(),
             env: vec![("A".into(), "1 2".into())],
+            root: false,
         };
         let args = exec_args("box", &request, "7");
         assert_eq!(after(&args, "--workdir"), ["/mnt/project/src"]);
@@ -753,6 +754,7 @@ mod tests {
             argv: vec![],
             cwd: GUEST_PROJECT.into(),
             env: vec![("HTTP_PROXY".into(), "mine".into())],
+            root: false,
         };
         assert_eq!(with_proxy(request(), false).env, request().env);
         let env = with_proxy(request(), true).env;

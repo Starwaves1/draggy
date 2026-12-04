@@ -252,6 +252,8 @@ pub struct CommandRequest {
     pub cancel: CancelToken,
     /// Runs the command inside the host sandbox when set, and refuses when none is available.
     pub sandbox: Option<crate::sandbox::Boxed>,
+    /// Runs it as root in the VM, which the user allowed. Commands on the host ignore it.
+    pub root: bool,
 }
 
 /// A command that ran to an end, a timeout or a cancel.
@@ -409,6 +411,7 @@ where
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
+            root: request.root,
             output: Some(sender),
         };
         let watch = async {
@@ -547,6 +550,7 @@ mod tests {
             base_env: None,
             cancel: CancelToken::new(),
             sandbox: None,
+            root: false,
         }
     }
 
@@ -744,6 +748,7 @@ mod tests {
             base_env: None,
             cancel: CancelToken::new(),
             sandbox: None,
+            root: false,
         })
         .await;
         let message = no_folder.expect_err("no folder").to_string();
@@ -858,6 +863,7 @@ mod vm_tests {
             base_env: Some(vec![("SECRET_TOKEN".into(), "x".into())]),
             cancel: CancelToken::new(),
             sandbox: None,
+            root: false,
         }
     }
 

@@ -181,6 +181,8 @@ mod host {
             base_env: None,
             cancel,
             sandbox: None,
+            // Root for every command until the per-chat grant lands.
+            root: true,
         };
         let on_output = run.on_output;
         let result = run_in_vm(

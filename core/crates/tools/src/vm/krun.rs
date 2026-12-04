@@ -10,7 +10,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
 use super::git_guard;
-use super::launch::{VmDir, accept, drain, git_mounts};
+use super::launch::{VmDir, accept, drain, git_mounts, guest_user};
 use super::{
     ExecOutput, ExecRequest, PROXY_ENV, Sandbox, SandboxError, VmConfig, guest_request, wire,
 };
@@ -81,6 +81,7 @@ impl Sandbox for KrunSandbox {
             BOOTSTRAP.into(),
             AGENT_PORT.to_string(),
             proxy_port.to_string(),
+            guest_user(),
         ];
         if let Some(git) = &git {
             let project = config.vm.project.canonicalize().map_err(boot)?;
