@@ -32,6 +32,7 @@ const MISSING: &str = "missing-since";
 /// Beside the project folders while no notice has said that a new image started every project over.
 const IMAGE_CHANGED: &str = "image-changed";
 /// Beside a record whose kept part had to be made again, until the notice that says so took it.
+#[cfg(any(windows, test))]
 const STARTED_FRESH: &str = "started-fresh";
 const MISSING_META: &str = "missing, so the layer beside it is kept; delete its folder to start this project's sandbox over";
 const NEWER: &str =
