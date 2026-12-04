@@ -8,7 +8,7 @@ use std::time::Instant;
 use draggy_tools::spawn::{CancelToken, CaptureLimits};
 use draggy_tools::vm::layer::{Image, ProjectLayer};
 use draggy_tools::vm::wslc::{Kept, WslcConfig, WslcSandbox};
-use draggy_tools::vm::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
+use draggy_tools::vm::{ExecOutput, ExecRequest, Sandbox, VmConfig};
 
 fn config(projects: &Path, project: &Path, snapshot: &str) -> Option<WslcConfig> {
     let Some(image) = std::env::var_os("DRAGGY_WSLC_IMAGE") else {
@@ -235,6 +235,14 @@ async fn code_a_command_leaves_never_runs_with_more_rights_than_a_command() {
     // A new `.git` needs its read-only cover, so the project starts fresh once.
     let vm = boot(&projects, &a).await.expect("booted");
     let command_caps = run(&vm, "grep CapEff /proc/self/status").await.stdout.head;
+    let command_seccomp = run(&vm, "grep Seccomp: /proc/self/status")
+        .await
+        .stdout
+        .head;
+    assert_eq!(
+        command_seccomp, "Seccomp:\t2\n",
+        "commands run under a filter"
+    );
     let planted = run(&vm, PLANT).await;
     assert!(planted.stdout.head.ends_with("planted\n"), "{planted:?}");
     let name = vm.name().to_string();
@@ -248,6 +256,10 @@ async fn code_a_command_leaves_never_runs_with_more_rights_than_a_command() {
     assert!(
         ran.contains(&command_caps),
         "with a command's rights: {ran}"
+    );
+    assert!(
+        ran.contains(&command_seccomp),
+        "under a command's filter: {ran}"
     );
     assert!(
         !ran.contains("WROTE-GIT") && !ran.contains("SET-CORE"),
