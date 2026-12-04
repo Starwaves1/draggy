@@ -160,6 +160,10 @@ fn unavailable(reason: Unavailable) -> String {
     }
 }
 
+/// Said once, by the run that deleted the disks made from the previous image.
+#[cfg(target_os = "linux")]
+const FRESH_IMAGE: &str = "The sandbox image was updated, so every project's sandbox starts fresh. Packages installed there before are gone.";
+
 /// The project's VM, already booting, or the reason commands run on this computer instead.
 pub fn open(
     runtime: &Handle,
@@ -173,7 +177,12 @@ pub fn open(
         return Err(reason(&status));
     }
     #[cfg(target_os = "linux")]
-    setup.sweep_runs();
+    {
+        setup.sweep_runs();
+        if setup.sweep_projects() {
+            notices.line(FRESH_IMAGE);
+        }
+    }
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
     let pool = Arc::clone(&setup).pool();

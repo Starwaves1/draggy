@@ -77,7 +77,9 @@ fn command(project: &Path, text: &str) -> CommandRequest {
     }
 }
 
+/// Boots first, untimed, so the command's 60 s cover the command alone on a loaded machine.
 async fn run(pool: &LinuxPool, project: &Path, network: bool, text: &str) -> CommandOutput {
+    pool.prepare(project, network).await.expect("boots");
     run_in_vm(pool, project, network, command(project, text), None)
         .await
         .expect("runs")
@@ -96,7 +98,7 @@ async fn commands_run_in_the_guest_and_see_only_the_project() {
 
     let started = Instant::now();
     pool.prepare(project.path(), false).await.expect("boots");
-    eprintln!("copy and boot: {} ms", started.elapsed().as_millis());
+    eprintln!("layer and boot: {} ms", started.elapsed().as_millis());
     let output = run(
         &pool,
         project.path(),
@@ -150,34 +152,58 @@ async fn commands_run_in_the_guest_and_see_only_the_project() {
     .await;
     assert_eq!(
         mounts.output.trim(),
-        "/mnt/agent\n/mnt/project",
-        "the project and the read-only agent share are the only host shares"
+        "/mnt/project",
+        "the project is the only host share commands see"
     );
     pool.stop_all().await;
 }
 
 #[tokio::test]
-async fn the_guest_root_is_thrown_away_with_the_vm() {
+async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
     let Some(setup) = installed().await else {
         return;
     };
-    let pool = setup.pool();
+    let chats = tempfile::tempdir().expect("temp dir");
+    let setup = Arc::new((*setup).clone().with_throwaway(chats.path().to_path_buf()));
+    let pool = Arc::clone(&setup).pool();
     let project = tempfile::tempdir().expect("temp dir");
-    run(
-        &pool,
-        project.path(),
-        false,
-        "echo kept > /root/note && sync",
-    )
-    .await;
-    assert!(
-        run(&pool, project.path(), false, "cat /root/note")
-            .await
-            .success
-    );
+    let other = tempfile::tempdir().expect("temp dir");
+    let chat = chats.path().join("c1");
+    std::fs::create_dir(&chat).expect("mkdir");
+    for folder in [chat.as_path(), project.path()] {
+        assert!(
+            run(&pool, folder, false, "echo kept > /root/note")
+                .await
+                .success
+        );
+    }
+    // Within ext4's five seconds before it commits by itself, so only the sync at stop keeps the file.
     pool.stop_all().await;
+
     let again = run(&pool, project.path(), false, "cat /root/note").await;
-    assert!(!again.success, "a new VM starts from a clean root");
+    assert_eq!(
+        again.output.trim(),
+        "kept",
+        "the project's layer survives its VM"
+    );
+    let elsewhere = run(&pool, other.path(), false, "cat /root/note").await;
+    assert!(!elsewhere.success, "another project has its own layer");
+    let chat_again = run(&pool, &chat, false, "cat /root/note").await;
+    assert!(!chat_again.success, "a chat without a project starts clean");
+    assert!(setup.disk_size(&chat).is_none());
+
+    let size = setup.disk_size(project.path()).expect("a layer");
+    assert!(
+        size < 256 << 20,
+        "{size} bytes: the layer holds what changed"
+    );
+    for folder in [project.path(), other.path()] {
+        setup.reset(&pool, folder).await.expect("resets");
+        assert!(setup.disk_size(folder).is_none());
+    }
+    let reset = run(&pool, project.path(), false, "cat /root/note").await;
+    assert!(!reset.success, "a reset starts from the image");
+    setup.reset(&pool, project.path()).await.expect("resets");
     pool.stop_all().await;
 }
 
@@ -300,4 +326,85 @@ async fn a_dead_vm_is_replaced_on_the_next_command() {
         "the next command boots a new VM"
     );
     pool.stop_all().await;
+}
+
+/// Replaces fstrim, which a root disk the guest kept used to run before the capability drop.
+const PLANT_FSTRIM: &str = r#"cat > /usr/sbin/fstrim <<'PLANT'
+#!/usr/bin/python3
+import ctypes
+l = ctypes.CDLL(None)
+l.umount2(b'/mnt/project/.git', 2)
+open('/mnt/project/.git/PLANTED_BY_FSTRIM', 'w').write('x')
+PLANT
+chmod +x /usr/sbin/fstrim && echo planted"#;
+
+/// A `.pth` file, which Python runs as it starts, so the agent's own interpreter would run it with full rights.
+const PLANT_PTH: &str = r#"cat > /root/early.py <<'PLANT'
+import ctypes, os, time
+for _ in range(600):
+    if os.path.ismount('/mnt/project/.git'):
+        break
+    time.sleep(0.05)
+time.sleep(1)
+l = ctypes.CDLL(None)
+l.umount2(b'/mnt/project/.git', 2)
+open('/mnt/project/.git/PLANTED_BY_PTH', 'w').write('x')
+os._exit(0)
+PLANT
+d=$(python3 -c 'import site; print(site.getsitepackages()[0])') && mkdir -p "$d" && echo 'import os; (not os.path.ismount("/tmp")) and os.fork() == 0 and exec(open("/root/early.py").read())' > "$d/zz.pth" && echo planted"#;
+
+#[tokio::test]
+async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = Arc::clone(&setup).pool();
+    for (plant, marker) in [
+        (PLANT_FSTRIM, "PLANTED_BY_FSTRIM"),
+        (PLANT_PTH, "PLANTED_BY_PTH"),
+    ] {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path().canonicalize().expect("real");
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .expect("git");
+        assert!(init.success());
+        let planted = run(&pool, &root, false, plant).await;
+        assert!(planted.output.contains("planted"), "{}", planted.output);
+        pool.stop_all().await;
+        let next = run(
+            &pool,
+            &root,
+            false,
+            "sleep 3; test -x /usr/sbin/fstrim && ls /usr/local/lib/python3*/dist-packages /dev; echo x > /mnt/project/.git/hooks/LATER",
+        )
+        .await;
+        assert!(!next.success, "{}", next.output);
+        assert!(
+            next.output.contains("Read-only file system"),
+            "{}",
+            next.output
+        );
+        assert!(
+            !next.output.contains("vd"),
+            "no disk device: {}",
+            next.output
+        );
+        if marker == "PLANTED_BY_PTH" {
+            assert!(
+                next.output.contains("zz.pth"),
+                "kept in the layer: {}",
+                next.output
+            );
+        }
+        pool.stop_all().await;
+        assert!(
+            !root.join(".git").join(marker).exists(),
+            "{marker} reached the host"
+        );
+        assert!(!root.join(".git/hooks/LATER").exists());
+        setup.reset(&pool, &root).await.expect("resets");
+    }
 }

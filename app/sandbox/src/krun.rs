@@ -14,6 +14,9 @@ pub struct VmSpec {
     pub lib_dir: String,
     pub root_disk: String,
     pub root_read_only: bool,
+    /// A project's writable layer, attached as the second disk. Locked like a writable root disk.
+    #[serde(default)]
+    pub layer: Option<String>,
     pub vcpus: u8,
     pub ram_mib: u32,
     pub project: String,
@@ -194,12 +197,18 @@ pub fn run(spec: &VmSpec) -> Result<(), Failure> {
     die_with(spec.parent)?;
     // Held until the process ends, since krun_start_enter never returns.
     let _disk = lock_disk(Path::new(&spec.root_disk), spec.root_read_only)?;
+    let _layer = spec
+        .layer
+        .as_deref()
+        .map(|layer| lock_disk(Path::new(layer), false))
+        .transpose()?;
     let dir = Path::new(&spec.lib_dir);
     // libkrun dlopens libkrunfw by soname; loading it first by full path makes that find this copy.
     open(&dir.join("libkrunfw.so.5"))?;
     let lib = open(&dir.join("libkrun.so.1"))?;
 
     let root_disk = cstr(&spec.root_disk)?;
+    let layer = spec.layer.as_deref().map(cstr).transpose()?;
     let project = cstr(&spec.project)?;
     let agent_dir = cstr(&spec.agent_dir)?;
     let socket = cstr(&spec.socket)?;
@@ -249,6 +258,18 @@ pub fn run(spec: &VmSpec) -> Result<(), Failure> {
                 spec.root_read_only,
             ),
         )?;
+        if let Some(layer) = &layer {
+            let layer_id = cstr("layer")?;
+            check(
+                "krun_add_disk layer",
+                symbol::<AddDisk>(lib, "krun_add_disk")?(
+                    ctx,
+                    layer_id.as_ptr(),
+                    layer.as_ptr(),
+                    false,
+                ),
+            )?;
+        }
         let (device, fstype) = (cstr("/dev/vda")?, cstr("ext4")?);
         let options = options
             .as_ref()
@@ -346,6 +367,7 @@ mod tests {
             lib_dir: String::new(),
             root_disk: String::new(),
             root_read_only: true,
+            layer: None,
             vcpus: 1,
             ram_mib: 512,
             project: String::new(),

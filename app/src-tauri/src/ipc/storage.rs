@@ -599,10 +599,29 @@ async fn workspace_save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
-    with_storage(&app, "workspace", closed(), move |storage| {
-        Ok(json!({ "success": true, "deleted": storage.delete_workspace(&id)? }))
+    let (unused, folder) = std::sync::mpsc::channel();
+    let result = with_storage(&app, "workspace", closed(), move |storage| {
+        let root = storage
+            .get_workspace(&id)?
+            .and_then(|found| found.root_path);
+        let deleted = storage.delete_workspace(&id)?;
+        // Another project on the same folder still uses its sandbox disk.
+        let shared = storage
+            .list_workspaces()?
+            .iter()
+            .any(|other| other.root_path == root);
+        if let Some(root) = root.filter(|root| !root.is_empty() && !shared) {
+            let _ = unused.send(PathBuf::from(root));
+        }
+        Ok(json!({ "success": true, "deleted": deleted }))
     })
-    .await
+    .await?;
+    if let Ok(folder) = folder.try_recv() {
+        let data_dir = app.state::<AppState>().storage.data_dir().to_path_buf();
+        let resources = app.path().resource_dir().ok();
+        crate::terminals::vm::forget(&data_dir, resources.as_deref(), &folder).await;
+    }
+    Ok(result)
 }
 
 async fn workspace_pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

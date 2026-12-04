@@ -37,6 +37,7 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         root_disk,
         // Tests boot VMs in parallel from one image, so none may write it.
         root_read_only: true,
+        layer: None,
     })
 }
 

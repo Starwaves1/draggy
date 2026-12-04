@@ -22,6 +22,8 @@ struct Slot<B> {
     vm: OnceCell<Running<B>>,
     busy: AtomicUsize,
     last_used: Mutex<Instant>,
+    /// The runs in it by number, so a reset can cancel them.
+    runs: Mutex<HashMap<usize, CancelToken>>,
 }
 
 /// A VM and, for a backend with one VM per project, the project's turn, held from before its boot until after its
@@ -29,6 +31,26 @@ struct Slot<B> {
 struct Running<B> {
     vm: B,
     turn: Option<OwnedMutexGuard<()>>,
+}
+
+/// A start or a run listed in its slot while it lasts, so a reset can cancel it.
+struct Run<'a, B> {
+    slot: &'a Slot<B>,
+    number: usize,
+}
+
+impl<'a, B> Run<'a, B> {
+    fn new(slot: &'a Slot<B>, cancel: &CancelToken) -> Self {
+        let number = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        lock(&slot.runs).insert(number, cancel.clone());
+        Self { slot, number }
+    }
+}
+
+impl<B> Drop for Run<'_, B> {
+    fn drop(&mut self) {
+        lock(&self.slot.runs).remove(&self.number);
+    }
 }
 
 /// Keeps the slot counted as busy while a start or a run holds it, so an idle stop leaves it alone.
@@ -106,6 +128,7 @@ where
                     vm: OnceCell::new(),
                     busy: AtomicUsize::new(0),
                     last_used: Mutex::new(Instant::now()),
+                    runs: Mutex::new(HashMap::new()),
                 })
             })
             .clone();
@@ -166,9 +189,9 @@ where
     /// Starts the project's VM if it is not running, so the first command does not wait for the boot.
     pub async fn prepare(&self, project: &Path, network: bool) -> Result<(), SandboxError> {
         let busy = self.take(project, network);
-        self.vm(&busy, project, &CancelToken::new())
-            .await
-            .map(|_| ())
+        let cancel = CancelToken::new();
+        let _run = Run::new(&busy.slot, &cancel);
+        self.vm(&busy, project, &cancel).await.map(|_| ())
     }
 
     /// Runs one command in the project's VM, starting it first when needed.
@@ -181,15 +204,17 @@ where
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
         let busy = self.take(project, network);
-        let Some(vm) = self.vm(&busy, project, cancel).await? else {
-            return Ok(ExecOutput {
+        let _run = Run::new(&busy.slot, cancel);
+        let result = match self.vm(&busy, project, cancel).await {
+            Ok(Some(vm)) => vm.exec(request, cancel, limits).await,
+            Ok(None) => Ok(ExecOutput {
                 exit: None,
                 cancelled: true,
                 stdout: Default::default(),
                 stderr: Default::default(),
-            });
+            }),
+            Err(error) => Err(error),
         };
-        let result = vm.exec(request, cancel, limits).await;
         if let Err(SandboxError::Agent(_)) = &result {
             self.retire(project, &busy.slot);
         }
@@ -210,6 +235,25 @@ where
             tracing::warn!(target: "tools.vm", "vm unreachable, retired");
             tokio::spawn(stop_when_free(old));
         }
+    }
+
+    /// Cancels the project's runs and stops its VM. With one VM per project, none boots for the project until the
+    /// returned turn drops, so its disk can be deleted meanwhile.
+    pub async fn stopped(&self, project: &Path) -> Result<OwnedMutexGuard<()>, SandboxError> {
+        let slot = lock(&self.slots).remove(project);
+        // Polled first, so the turn comes to this call before any run that starts after the stop.
+        let turn = self.turn(project).lock_owned();
+        let stop = async {
+            if let Some(slot) = slot {
+                for cancel in lock(&slot.runs).values() {
+                    cancel.cancel();
+                }
+                stop_when_free(slot).await;
+            }
+        };
+        tokio::time::timeout(self.stop_wait, async { tokio::join!(turn, stop).0 })
+            .await
+            .map_err(|_| self.not_stopped())
     }
 
     /// The projects with a VM running, for tests and diagnostics.
@@ -270,6 +314,12 @@ where
 }
 
 const RAM_MIB: u32 = 2048;
+
+static NEXT_RUN: AtomicUsize = AtomicUsize::new(0);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
 
 /// Up to four cores, leaving the rest to the app and the model.
 fn vcpus() -> u8 {
@@ -703,6 +753,60 @@ mod tests {
         idle.await.expect("joins");
         assert_eq!(log.starts.load(Ordering::SeqCst), 2);
         assert!(!log.overlapped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_reset_cancels_runs_stops_the_vm_and_holds_off_the_next_boot() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        let run_pool = pool.clone();
+        let running = tokio::spawn(async move {
+            run_pool
+                .exec(
+                    Path::new("/p"),
+                    false,
+                    &run("hang"),
+                    &CancelToken::new(),
+                    CaptureLimits::unbounded(),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let turn = tokio::time::timeout(Duration::from_secs(2), pool.stopped(project))
+            .await
+            .expect("the run is cancelled, so the stop does not wait for it")
+            .expect("stopped");
+        let output = running.await.expect("joins").expect("ends");
+        assert!(output.cancelled, "the run was cancelled");
+        assert_eq!(log.stops.load(Ordering::SeqCst), 1, "the VM stopped");
+        assert!(pool.running().is_empty());
+
+        let next_pool = pool.clone();
+        let next = tokio::spawn(async move { next_pool.prepare(Path::new("/p"), false).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            log.starts.load(Ordering::SeqCst),
+            1,
+            "no boot while reset holds the turn"
+        );
+        drop(turn);
+        next.await.expect("joins").expect("starts");
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_reset_during_a_boot_ends_the_boot() {
+        let (pool, log) = pool(IDLE_STOP);
+        log.slow_boot.store(true, Ordering::SeqCst);
+        let boot_pool = pool.clone();
+        let booting = tokio::spawn(async move { boot_pool.prepare(Path::new("/p"), false).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let turn = tokio::time::timeout(Duration::from_secs(3), pool.stopped(Path::new("/p")))
+            .await
+            .expect("the boot is given up, so the reset does not wait for it")
+            .expect("stopped");
+        booting.await.expect("joins").expect("the prepare ends");
+        drop(turn);
     }
 
     #[tokio::test]

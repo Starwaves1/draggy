@@ -3,6 +3,7 @@ The host shares this file into the guest at boot, so the sandbox image stays as 
 Arguments: the vsock port to listen on, the host's proxy port or 0 with the network off, then the mounts."""
 
 import ctypes
+import fcntl
 import json
 import os
 import selectors
@@ -14,6 +15,11 @@ import sys
 import threading
 
 PROJECT = "/mnt/project"
+# The layer disk Linux attaches, where it is mounted, and the view commands get: the read-only image with the layer
+# on top. Without a layer (macOS for now), commands run on the root disk.
+LAYER_DEVICE, LAYER, ROOT = "/dev/vdb", "/mnt/layer", "/mnt/root"
+# The devices a command may open. Not the disks, so no command can write the layer below its file system.
+DEVICES = ("null", "zero", "full", "random", "urandom", "tty")
 RELAY = ("127.0.0.1", 3128)
 # Project files belong to the host's user, not guest root, so git needs safe.directory to read the repository.
 DEFAULT_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8",
@@ -22,8 +28,10 @@ libc = ctypes.CDLL(None, use_errno=True)
 # Docker's default capabilities without MKNOD and NET_RAW: chown, file modes, setuid and binding low ports, but no
 # mounting, raw devices, tracing or file handles, so a command cannot undo or reach under a read-only mount.
 KEEP = (0, 1, 3, 4, 5, 6, 7, 8, 10, 18, 29, 31)
-PR_CAPBSET_DROP, PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL = 24, 47, 4
-MS_RDONLY, MS_BIND = 1, 4096
+PR_CAPBSET_DROP, PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, PR_SET_DUMPABLE = 24, 47, 4, 4
+MS_RDONLY, MS_NOSUID, MS_NODEV, MS_BIND, MS_REC, MS_PRIVATE, MNT_DETACH, CLONE_NEWNS = 1, 2, 4, 4096, 16384, 1 << 18, 2, 0x20000
+FITRIM = 0xC0185879
+PIVOT_ROOT = {"x86_64": 155, "aarch64": 41}[os.uname().machine]
 
 
 def check(result, what):
@@ -40,13 +48,73 @@ def mount(source, target, fstype, options=None, flags=0):
     check(libc.mount(source.encode(), target.encode(), kind, flags, data), f"mount {source} on {target}")
 
 
-def mount_read_only(item):
+def mount_read_only(item, root):
     """`tag:target` mounts a share, which the host keeps read-only; `/path:target` binds a file from one."""
     source, target = item.split(":", 1)
     if source.startswith("/"):
-        mount(source, target, None, flags=MS_BIND)
+        mount(source, root + target, None, flags=MS_BIND)
     else:
-        mount(source, target, "virtiofs", flags=MS_RDONLY)
+        mount(source, root + target, "virtiofs", flags=MS_RDONLY)
+
+
+def mountpoint(path):
+    """A plain directory at `path`, never a link a command left in the layer, which would send a mount elsewhere."""
+    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+        os.remove(path)
+    os.makedirs(path, exist_ok=True)
+
+
+def trim(path):
+    """Gives blocks freed since the last boot back to the host's layer file. A failed trim only costs space."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.ioctl(fd, FITRIM, struct.pack("QQQ", 0, 2**64 - 1, 0))
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def devices():
+    """A /dev for commands with only the harmless devices."""
+    mount("tmpfs", ROOT + "/dev", "tmpfs", "mode=755", MS_NOSUID)
+    for name in DEVICES:
+        open(f"{ROOT}/dev/{name}", "w").close()
+        mount(f"/dev/{name}", f"{ROOT}/dev/{name}", None, flags=MS_BIND)
+    mount("devpts", ROOT + "/dev/pts", "devpts", "newinstance,ptmxmode=0666,mode=620", MS_NOSUID)
+    os.symlink("pts/ptmx", ROOT + "/dev/ptmx")
+    mount("tmpfs", ROOT + "/dev/shm", "tmpfs", "mode=1777", MS_NOSUID | MS_NODEV)
+    for name, target in (("fd", "/proc/self/fd"), ("stdin", "/proc/self/fd/0"), ("stdout", "/proc/self/fd/1"),
+                         ("stderr", "/proc/self/fd/2")):
+        os.symlink(target, f"{ROOT}/dev/{name}")
+
+
+def build_view():
+    """Builds the image with the layer on top at ROOT, in a mount namespace of this process's own. Init keeps the
+    image, and this agent reads nothing from the layer while it has full rights."""
+    check(libc.unshare(CLONE_NEWNS), "unshare")
+    mount("none", "/", None, flags=MS_REC | MS_PRIVATE)
+    mount(LAYER_DEVICE, LAYER, "ext4", None, MS_NOSUID | MS_NODEV)
+    trim(LAYER)
+    for name in ("upper", "work"):
+        os.makedirs(f"{LAYER}/{name}", exist_ok=True)
+    mount("overlay", ROOT, "overlay", f"lowerdir=/,upperdir={LAYER}/upper,workdir={LAYER}/work", MS_NOSUID | MS_NODEV)
+    for name in ("proc", "sys", "dev", "mnt", "tmp"):
+        mountpoint(f"{ROOT}/{name}")
+    mount("proc", ROOT + "/proc", "proc", None, MS_NOSUID | MS_NODEV)
+    mount("/sys", ROOT + "/sys", None, flags=MS_BIND | MS_REC)
+    devices()
+    # Fresh, so the project's mount points are not the layer's either.
+    mount("tmpfs", ROOT + "/mnt", "tmpfs", None, MS_NOSUID | MS_NODEV)
+
+
+def enter_view():
+    """Makes the view this process's root and lets go of the old one, so no command can reach the layer's disk."""
+    os.mkdir(ROOT + "/mnt/old")
+    check(libc.syscall(PIVOT_ROOT, ROOT.encode(), (ROOT + "/mnt/old").encode()), "pivot_root")
+    os.chdir("/")
+    check(libc.umount2(b"/mnt/old", MNT_DETACH), "detach the old root")
+    os.rmdir("/mnt/old")
 
 
 def drop_capabilities():
@@ -175,11 +243,19 @@ def forward(listener, port):
 
 
 def main():
-    mount("tmpfs", "/tmp", "tmpfs")
-    mount("project", PROJECT, "virtiofs")
+    layered = os.path.exists(LAYER_DEVICE)
+    root = ROOT if layered else ""
+    if layered:
+        build_view()
+    mount("tmpfs", root + "/tmp", "tmpfs", None, MS_NOSUID | MS_NODEV)
+    mount("project", root + PROJECT, "virtiofs")
     for item in sys.argv[3:]:
-        mount_read_only(item)
+        mount_read_only(item, root)
+    if layered:
+        enter_view()
     drop_capabilities()
+    # Commands may not read this process's memory or reach its files through /proc.
+    check(libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0), "not dumpable")
     if sys.argv[2] != "0":
         # Bound before the agent answers, so the first command finds it.
         relay = socket.create_server(RELAY, backlog=128)

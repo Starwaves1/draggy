@@ -43,6 +43,8 @@ pub enum ImageKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Download {
     pub url: String,
+    /// The Debian snapshot the image was built from. Later snapshots sort later.
+    pub snapshot: String,
     pub file: String,
     pub size: u64,
     pub sha256: String,
@@ -64,6 +66,8 @@ pub enum Unavailable {
     NoLibkrun,
     /// The root disk still has to be downloaded, and `zstd`, which unpacks it, is not on PATH.
     NoZstd,
+    /// Linux: `mke2fs`, which makes each project's layer, is not installed.
+    NoMke2fs,
     /// Windows: WSL is not installed.
     NoWsl,
     /// Windows: WSL is installed but has no `wslc`, which came in WSL 3.
@@ -123,6 +127,7 @@ pub fn pinned(kind: ImageKind) -> Option<Download> {
     }
     Some(Download {
         url: format!("{RELEASES}/sandbox-image-{}/{}", pin.snapshot, file.file),
+        snapshot: pin.snapshot,
         file: file.file,
         size: file.size,
         sha256: file.sha256,
