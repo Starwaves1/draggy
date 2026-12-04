@@ -4,6 +4,7 @@
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::fs::{File, TryLockError};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -54,6 +55,8 @@ extern "C" {
 
 /// Exit code when another VM has the root disk open; core reads it as `SandboxError::InUse`.
 pub const IN_USE: i32 = 75;
+/// How long a held disk is retried before the launcher gives up with `IN_USE`.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// Why the VM did not start.
 #[derive(Debug)]
@@ -71,18 +74,30 @@ impl From<String> for Failure {
 
 /// Locks the root disk with flock for as long as the returned file is open. The kernel drops the lock when the
 /// process dies, so a killed VM never leaves a stale one. libkrun takes none, and two VMs writing one disk corrupt it.
+/// A writable disk is opened for writing: on NFS an exclusive flock needs that.
 pub fn lock_disk(path: &Path, read_only: bool) -> Result<File, Failure> {
-    let file = File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let locked = if read_only {
-        file.try_lock_shared()
-    } else {
-        file.try_lock()
-    };
-    match locked {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(Failure::InUse),
-        Err(TryLockError::Error(error)) => {
-            Err(format!("locking {}: {error}", path.display()).into())
+    let file = File::options()
+        .read(true)
+        .write(!read_only)
+        .open(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let waited = Instant::now();
+    loop {
+        let locked = if read_only {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        };
+        match locked {
+            Ok(()) => return Ok(file),
+            // A VM whose boot was abandoned is killed, and its lock goes a moment later, as it exits.
+            Err(TryLockError::WouldBlock) if waited.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(TryLockError::WouldBlock) => return Err(Failure::InUse),
+            Err(TryLockError::Error(error)) => {
+                return Err(format!("locking {}: {error}", path.display()).into())
+            }
         }
     }
 }
@@ -361,6 +376,29 @@ mod tests {
         lock_disk(&disk, true).expect("a second reader");
         assert!(matches!(lock_disk(&disk, false), Err(Failure::InUse)));
         drop(reader);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The access mode in `/proc/self/fdinfo`: NFS emulates flock with byte-range locks, and a write lock needs it.
+    fn access_mode(file: &File) -> u32 {
+        use std::os::fd::AsRawFd;
+        let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
+            .expect("fdinfo");
+        let flags = info
+            .lines()
+            .find_map(|line| line.strip_prefix("flags:"))
+            .expect("flags");
+        u32::from_str_radix(flags.trim(), 8).expect("octal") & 0o3
+    }
+
+    #[test]
+    fn a_writable_disk_is_locked_through_a_writable_descriptor() {
+        let dir = std::env::temp_dir().join(format!("draggy-lock-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let disk = dir.join("disk.ext4");
+        std::fs::write(&disk, "").expect("writes");
+        assert_eq!(access_mode(&lock_disk(&disk, false).expect("locks")), 0o2);
+        assert_eq!(access_mode(&lock_disk(&disk, true).expect("locks")), 0o0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
