@@ -34,6 +34,9 @@ MNT_DETACH, CLONE_NEWNS = 2, 0x20000
 # Kernel settings a command has no need to change, read-only in the view as container runtimes make them. Writable,
 # they would let a command set what the kernel starts by itself, outside the view, where the disks are.
 READ_ONLY_PROC = ("sys", "sysrq-trigger", "irq", "bus", "fs")
+# No user namespace, in which a command could mount a writable /proc of its own; no unprivileged BPF; kernel addresses
+# hidden. Kernel attack surface no command needs.
+LIMITS = {"user/max_user_namespaces": "0", "kernel/unprivileged_bpf_disabled": "1", "kernel/kptr_restrict": "1"}
 FITRIM = 0xC0185879
 PIVOT_ROOT = {"x86_64": 155, "aarch64": 41}[os.uname().machine]
 
@@ -140,14 +143,14 @@ def enter_view():
 
 
 def limit_kernel():
-    """Limits programs the kernel starts by itself to KEEP, and allows no user namespace, in which a command could
-    mount a writable /proc of its own. Before the view, whose kernel settings are read-only."""
+    """Limits programs the kernel starts by itself to KEEP and sets LIMITS. Before the view, whose kernel settings
+    are read-only."""
     keep = sum(1 << cap for cap in KEEP)
-    for name in ("bset", "inheritable"):
-        with open(f"/proc/sys/kernel/usermodehelper/{name}", "w") as limit:
-            limit.write(f"{keep & 0xFFFFFFFF} {keep >> 32}")
-    with open("/proc/sys/user/max_user_namespaces", "w") as limit:
-        limit.write("0")
+    settings = dict(LIMITS, **{f"kernel/usermodehelper/{name}": f"{keep & 0xFFFFFFFF} {keep >> 32}"
+                               for name in ("bset", "inheritable")})
+    for name, value in settings.items():
+        with open(f"/proc/sys/{name}", "w") as limit:
+            limit.write(value)
 
 
 def drop_capabilities():
