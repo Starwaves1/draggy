@@ -284,6 +284,7 @@ mod host {
             });
             Download {
                 url,
+                snapshot: String::new(),
                 file: "disk".into(),
                 size: 100,
                 sha256: String::new(),
