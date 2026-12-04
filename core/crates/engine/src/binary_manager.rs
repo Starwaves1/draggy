@@ -27,6 +27,7 @@ pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
 /// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
 const RELEASE_PAGES: usize = 3;
+const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
 /// llama.cpp publishes several builds a day; one that survives three days has not been pulled.
 const SETTLE_MS: i64 = 3 * 24 * 3600 * 1000;
 pub const ENGINE_LABEL: &str = "AI Engine";
@@ -60,6 +61,8 @@ pub struct Asset {
     pub browser_download_url: String,
     /// GitHub's published digest, "sha256:<hex>".
     pub digest: Option<String>,
+    /// When the file was last uploaded or replaced, which can be after the release was published.
+    pub updated_at: Option<String>,
     pub size: u64,
 }
 
@@ -614,21 +617,80 @@ pub fn install_staged(
         fs::create_dir_all(parent)?;
     }
     if replace && llama_dir.exists() {
-        let old = PathBuf::from(format!("{}.old", llama_dir.display()));
+        let old = old_dir(llama_dir);
         remove_tree(&old)?;
-        fs::rename(llama_dir, &old)?;
-        if let Err(error) = fs::rename(stage_dir, llama_dir) {
-            fs::rename(&old, llama_dir)?;
+        safe_rename(llama_dir, &old)?;
+        if let Err(error) = safe_rename(stage_dir, llama_dir) {
+            safe_rename(&old, llama_dir)?;
             return Err(error);
         }
-        remove_tree(&old)?;
+        // The new engine is in place; a held file only delays this, and the next check or setup tries again.
+        if let Err(error) = remove_tree(&old) {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
     } else if !llama_dir.exists() {
-        fs::rename(stage_dir, llama_dir)?;
+        safe_rename(stage_dir, llama_dir)?;
     } else {
         copy_tree(stage_dir, llama_dir)?;
         remove_tree(stage_dir)?;
     }
     make_executable(&llama_dir.join(platform.server_name()), platform.os)
+}
+
+/// Where a replacement puts the old engine until the new one is in place.
+fn old_dir(llama_dir: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.old", llama_dir.display()))
+}
+
+/// Puts back an engine that a replacement stopped between its two renames left only in `.old`, and removes an old
+/// engine a finished replacement could not delete.
+fn recover_replaced(platform: &Platform, llama_dir: &Path) {
+    let old = old_dir(llama_dir);
+    if llama_dir.join(platform.server_name()).exists() {
+        if old.exists()
+            && let Err(error) = remove_tree(&old)
+        {
+            tracing::warn!(target: "engine.binary", kind = ?error.kind(), "old engine not removed yet");
+        }
+    } else if !llama_dir.exists()
+        && old.join(platform.server_name()).exists()
+        && let Err(error) = safe_rename(&old, llama_dir)
+    {
+        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
+    }
+}
+
+/// [`recover_replaced`] for callers outside setup, one install at a time.
+pub async fn recover_engine(platform: &Platform, user_data: &Path) {
+    let _one_install = INSTALL.lock().await;
+    recover_replaced(platform, &platform.engine_dir(user_data));
+}
+
+/// Swaps a finished build in for the engine the way setup does, one install at a time. The old engine is deleted once
+/// the new one is in place; a failed swap leaves the old one.
+pub async fn replace_engine(platform: &Platform, user_data: &Path, built: &Path) -> io::Result<()> {
+    let _one_install = INSTALL.lock().await;
+    let llama_dir = platform.engine_dir(user_data);
+    recover_replaced(platform, &llama_dir);
+    install_staged(platform, built, &llama_dir, true)
+}
+
+/// Renames `source` to `target`, retrying while another process holds a file open. Windows reports that as a sharing violation.
+pub fn safe_rename(source: &Path, target: &Path) -> io::Result<()> {
+    for attempt in 0..10 {
+        match fs::rename(source, target) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let busy = error.kind() == io::ErrorKind::PermissionDenied
+                    || matches!(error.raw_os_error(), Some(16 | 32));
+                if attempt == 9 || !busy {
+                    return Err(error);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    }
+    Err(io::Error::other("rename retries exhausted"))
 }
 
 #[cfg(unix)]
@@ -837,9 +899,11 @@ where
     serde_json::from_str(&text).map_err(|error| BinaryError::Parse(error.to_string()))
 }
 
+/// Hashes in chunks: a CUDA runtime archive is hundreds of MB.
 fn sha256_hex(path: &Path) -> io::Result<String> {
-    let bytes = fs::read(path)?;
-    Ok(hex::encode(Sha256::digest(&bytes)))
+    let mut hasher = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hasher)?;
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// The folder an archive unpacked into, stepping into a single wrapper folder when there is one.
@@ -855,11 +919,13 @@ fn unwrap_dir(dir: &Path) -> io::Result<PathBuf> {
 
 /// Downloads the engine for this machine from `wanted`, or from the newest release that has one. Checks the published
 /// sha256, unpacks each archive and returns the folder with the release tag and build variant.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_engine<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
     platform: &Platform,
     stage_dir: &Path,
     profile: GpuProfile,
+    options: RunnerOptions,
     wanted: Option<&Release>,
     server_in_place: bool,
     progress: &(dyn Fn(DownloadProgress) + Sync),
@@ -877,18 +943,28 @@ where
             newest_release(kit.downloader, kit.policy, |entry| {
                 !entry.draft
                     && settled(entry.published_at.as_deref(), now)
-                    && verifiable(&pick_release_assets(
-                        platform.os,
-                        platform.arch,
-                        &entry.assets,
-                        &profile,
-                    ))
+                    && verifiable(
+                        &pick_release_assets_with(
+                            platform.os,
+                            platform.arch,
+                            &entry.assets,
+                            &profile,
+                            options,
+                        ),
+                        now,
+                    )
             })
             .await?
             .ok_or(BinaryError::NoRelease)?
         }
     };
-    let picked = pick_release_assets(platform.os, platform.arch, &release.assets, &profile);
+    let picked = pick_release_assets_with(
+        platform.os,
+        platform.arch,
+        &release.assets,
+        &profile,
+        options,
+    );
     let (Some(main), variant) = (picked.main, picked.variant.clone().unwrap_or_default()) else {
         return Err(BinaryError::NoRelease);
     };
@@ -983,9 +1059,9 @@ pub async fn newest_release<D: Downloader>(
     Ok(None)
 }
 
-/// Whether a release was published at least three days ago. A missing time counts as now.
-pub fn settled(published_at: Option<&str>, now: i64) -> bool {
-    now - published_at.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
+/// Whether a release or file time is at least three days old. A missing time counts as now.
+pub fn settled(time: Option<&str>, now: i64) -> bool {
+    now - time.and_then(ms_from_iso).unwrap_or(now) >= SETTLE_MS
 }
 
 /// GitHub's published sha256 of a file, without its prefix.
@@ -997,13 +1073,15 @@ fn published_sha256(asset: &Asset) -> Option<&str> {
         .filter(|hex| !hex.is_empty())
 }
 
-/// Whether the build has a main file and every file it needs has a published sha256.
-pub fn verifiable(picked: &Picked<'_>) -> bool {
+/// Whether the build has a main file and every file it needs has a published sha256, comes from llama.cpp's own
+/// release downloads and was not replaced in the last three days.
+pub fn verifiable(picked: &Picked<'_>, now: i64) -> bool {
     picked.main.is_some()
-        && [picked.main, picked.extra]
-            .iter()
-            .flatten()
-            .all(|asset| published_sha256(asset).is_some())
+        && [picked.main, picked.extra].iter().flatten().all(|asset| {
+            published_sha256(asset).is_some()
+                && asset.browser_download_url.starts_with(DOWNLOAD_PREFIX)
+                && settled(asset.updated_at.as_deref(), now)
+        })
 }
 
 /// Checks the archive against GitHub's published digest and refuses a file without one.
@@ -1038,14 +1116,7 @@ where
     // One install at a time: a second caller waits, then finds the first one's engine in place.
     let _one_install = INSTALL.lock().await;
     let llama_dir = platform.engine_dir(user_data);
-    // A kill between the two renames of a replacement leaves the engine only in `.old`.
-    let old = PathBuf::from(format!("{}.old", llama_dir.display()));
-    if !llama_dir.exists()
-        && old.join(platform.server_name()).exists()
-        && let Err(error) = fs::rename(&old, &llama_dir)
-    {
-        tracing::warn!(target: "engine.binary", kind = ?error.kind(), "engine not moved back from the old folder");
-    }
+    recover_replaced(platform, &llama_dir);
     let ready = |state: EngineState| SetupOutcome::Ready {
         binary_path: state.binary_path,
         runner_type: state.runner_type,
@@ -1105,7 +1176,12 @@ where
     F: Future<Output = SetupOutcome>,
 {
     let found = find_llama_binary(platform, user_data);
+    let own = platform.engine_dir(user_data);
     let reason = match &found {
+        // Setup puts it back from `.old` without a request.
+        None if old_dir(&own).join(platform.server_name()).exists() => {
+            "found the engine an interrupted update left aside; putting it back"
+        }
         None => "found no engine; installing it",
         // Windows refuses to move the folder of a running server, so a repair waits for a start with none running.
         Some(binary) if serving => {
@@ -1181,6 +1257,7 @@ where
         platform,
         stage_dir,
         profile,
+        RunnerOptions::current(),
         None,
         llama_dir.join(platform.server_name()).exists(),
         progress,

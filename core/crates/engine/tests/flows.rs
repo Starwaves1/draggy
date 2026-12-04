@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use draggy_engine::binary_manager::find_llama_binary;
 use draggy_engine::binary_manager::{
-    BinaryError, Downloader, Extractor, SetupFailure, SetupOutcome, Toolkit, detect_gpu_runner,
-    download_engine, ensure_engine_ready, ms_from_iso, read_engine_meta, server_for_start,
+    BinaryError, Downloader, Extractor, RunnerOptions, SetupFailure, SetupOutcome, Toolkit,
+    detect_gpu_runner, download_engine, ensure_engine_ready, ms_from_iso, read_engine_meta,
+    server_for_start,
 };
 use draggy_engine::card_probe;
 use draggy_engine::command::{CommandOutput, CommandRunner, ProcessSpec};
@@ -68,9 +69,13 @@ struct FakeNet {
     pages: Vec<String>,
     body: Vec<u8>,
     downloads: AtomicUsize,
+    /// Runs while the release list is being fetched, as another writer would.
+    on_list: Option<Box<dyn Fn() + Sync>>,
     texts: AtomicUsize,
     /// A download that never finishes after its first bytes, like one cut off when the app quits.
     hangs: bool,
+    /// A download that fails transiently with a transfer error.
+    fail_download: bool,
 }
 
 impl FakeNet {
@@ -83,8 +88,10 @@ impl FakeNet {
             pages,
             body: body.to_vec(),
             downloads: AtomicUsize::new(0),
+            on_list: None,
             texts: AtomicUsize::new(0),
             hangs: false,
+            fail_download: false,
         }
     }
 }
@@ -94,6 +101,9 @@ impl Downloader for FakeNet {
         self.texts.fetch_add(1, Ordering::Relaxed);
         if self.pages[0].is_empty() {
             return Err(BinaryError::Transfer("offline".to_owned()));
+        }
+        if let Some(hook) = &self.on_list {
+            hook();
         }
         let page: usize = url
             .split_once("&page=")
@@ -112,6 +122,9 @@ impl Downloader for FakeNet {
         on_bytes: &(dyn Fn(u64) + Sync),
     ) -> Result<(), BinaryError> {
         self.downloads.fetch_add(1, Ordering::Relaxed);
+        if self.fail_download {
+            return Err(BinaryError::Transfer("connection reset".to_owned()));
+        }
         fs::write(dest, &self.body)?;
         on_bytes(self.body.len() as u64);
         // A real transfer gives way while it waits, which lets two installs overlap.
@@ -174,7 +187,7 @@ fn release_at(tag: &str, published_ms: i64, assets: &[&str], digest: Option<&str
     let digest = digest.map_or_else(String::new, |d| format!(r#","digest":"{d}""#));
     let list: Vec<String> = assets
         .iter()
-        .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/{name}"{digest},"size":3}}"#))
+        .map(|name| format!(r#"{{"name":"{name}","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}"{digest},"updated_at":"{published}","size":3}}"#))
         .collect();
     format!(
         r#"{{"tag_name":"{tag}","draft":false,"published_at":"{published}","assets":[{}]}}"#,
@@ -459,6 +472,29 @@ async fn a_first_install_passes_over_a_settled_release_without_a_file_for_this_m
 }
 
 #[tokio::test]
+async fn a_first_install_follows_the_same_file_rules_as_an_update() {
+    // A file replaced on an old release waits three days too, and a file from outside llama.cpp's releases is never taken.
+    let replaced = release("b600", 9, now(), &[&format!("llama-b600{LINUX_CPU}")]).replace(
+        r#""updated_at":"#,
+        &format!(
+            r#""updated_at":"{}","old_updated_at":"#,
+            chrono_like(now() - HOUR_MS)
+        ),
+    );
+    let elsewhere = release("b550", 9, now(), &[&format!("llama-b550{LINUX_CPU}")]).replace(
+        "github.com/ggml-org/llama.cpp/",
+        "github.com/someone/llama.cpp/",
+    );
+    let listing = releases(&[
+        replaced,
+        elsewhere,
+        release("b500", 9, now(), &[&format!("llama-b500{LINUX_CPU}")]),
+    ]);
+    let (_, tag, downloads) = first_install(&listing).await;
+    assert_eq!((tag.as_deref(), downloads), (Some("b500"), 1));
+}
+
+#[tokio::test]
 async fn an_update_skips_a_settled_build_whose_file_has_no_checksum() {
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
@@ -489,11 +525,20 @@ async fn an_update_skips_a_settled_build_whose_file_has_no_checksum() {
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
     let kit = update_kit(&runner, &net, &extract, &policy, &clock);
-    let status =
-        check_for_update(&kit, &platform, user_data.path(), 8.0, false, false, now()).await;
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
     assert_eq!(
         status.ok(),
-        Some(UpdateStatus::Staged {
+        Some(UpdateStatus::Installed {
             tag: "b200".to_owned(),
             variant: "vulkan".to_owned()
         })
@@ -528,6 +573,7 @@ async fn a_file_without_a_checksum_is_never_unpacked() {
         &linux(),
         stage.path(),
         profile,
+        RunnerOptions::current(),
         Some(&entry),
         false,
         &no_progress,
@@ -571,6 +617,7 @@ async fn a_checksum_that_does_not_match_stops_the_download() {
         &platform,
         stage.path(),
         profile,
+        RunnerOptions::current(),
         Some(&entry),
         false,
         &no_progress,
@@ -606,6 +653,7 @@ async fn a_download_from_an_untrusted_address_is_refused_before_it_starts() {
         &linux(),
         stage.path(),
         profile,
+        RunnerOptions::current(),
         Some(&entry),
         false,
         &no_progress,
@@ -628,6 +676,27 @@ fn installed_engine(platform: &Platform, user_data: &Path, meta: &str) -> PathBu
     llama
 }
 
+/// The build tag recorded in a folder's engine.json.
+fn tag_in(llama: &Path) -> Option<String> {
+    draggy_engine::binary_manager::read_engine_meta(llama)
+        .get("tag")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+}
+
+/// The engine folder's siblings, by suffix: what a swap or a download left beside it.
+fn left_beside(llama: &Path) -> Vec<String> {
+    let name = llama.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut left: Vec<String> = fs::read_dir(llama.parent().expect("parent"))
+        .expect("read parent")
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|entry| entry != name && entry.starts_with(name))
+        .collect();
+    left.sort();
+    left
+}
+
 fn update_kit<'a>(
     runner: &'a ScriptedRunner,
     net: &'a FakeNet,
@@ -638,14 +707,31 @@ fn update_kit<'a>(
     toolkit(runner, net, extract, policy, clock)
 }
 
-const STARTS: &[(&str, bool, &str)] = &[(
-    "--version",
-    true,
-    "version: 0.25.1 (build 200, commit abc)\n",
-)];
+/// The shell's answer to "may this check install": the switch is on and no server runs from the engine folder.
+fn may() -> std::future::Ready<bool> {
+    std::future::ready(true)
+}
+
+/// The switch is off, or a server runs from the engine folder.
+fn may_not() -> std::future::Ready<bool> {
+    std::future::ready(false)
+}
+
+const STARTS: &[(&str, bool, &str)] = &[
+    (
+        "--version",
+        true,
+        "version: 0.25.1 (build 200, commit abc)\n",
+    ),
+    (
+        "--list-devices",
+        true,
+        "Available devices:\n  Vulkan0: Mock GPU\n  CUDA0: Mock GPU\n  ROCm0: Mock GPU\n",
+    ),
+];
 
 #[tokio::test]
-async fn an_update_stages_the_newest_settled_build_and_waits_between_checks() {
+async fn an_update_swaps_the_newest_settled_build_in_and_deletes_the_old_one() {
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     let llama = installed_engine(
@@ -682,28 +768,400 @@ async fn an_update_stages_the_newest_settled_build_and_waits_between_checks() {
     let clock = || now();
     let kit = update_kit(&runner, &net, &extract, &policy, &clock);
 
-    let status =
-        check_for_update(&kit, &platform, user_data.path(), 8.0, false, false, now()).await;
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
     assert_eq!(
         status.ok(),
-        Some(UpdateStatus::Staged {
+        Some(UpdateStatus::Installed {
             tag: "b200".to_owned(),
             variant: "vulkan".to_owned()
         })
     );
-    let pending = draggy_engine::binary_manager::read_engine_meta(&PathBuf::from(format!(
-        "{}.pending",
-        llama.display()
-    )));
-    assert_eq!(
-        pending.get("previousTag").and_then(|v| v.as_str()),
-        Some("b100")
-    );
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert!(llama.join("llama-server").exists());
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
 
-    let again = check_for_update(&kit, &platform, user_data.path(), 8.0, false, true, now()).await;
-    assert_eq!(again.ok(), Some(UpdateStatus::Pending));
-    let fresh = check_for_update(&kit, &platform, user_data.path(), 8.0, false, false, now()).await;
-    assert_eq!(fresh.ok(), Some(UpdateStatus::Pending));
+    let again = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        true,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(
+        again.ok(),
+        Some(UpdateStatus::Current {
+            tag: Some("b200".to_owned())
+        })
+    );
+    let fresh = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(fresh.ok(), Some(UpdateStatus::Recent));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+}
+
+/// An engine at b100 on Linux and a release list whose newest settled Vulkan build is b200.
+fn b200_waits(user_data: &Path) -> (Platform, PathBuf, FakeNet) {
+    let platform = linux();
+    let llama = installed_engine(&platform, user_data, r#"{"tag":"b100","variant":"vulkan"}"#);
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )]);
+    (platform, llama, FakeNet::new(&listing, b"abc"))
+}
+
+const VULKAN_FILES: &[&str] = &["llama-server", "libggml-vulkan.so"];
+
+#[tokio::test]
+async fn with_the_switch_off_ten_launches_in_a_day_make_one_list_request() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    for launch in 0..10 {
+        let at = now() + launch * 2 * HOUR_MS;
+        let status = check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            8.0,
+            false,
+            false,
+            may_not,
+            at,
+        )
+        .await;
+        assert_eq!(
+            status.ok(),
+            Some(UpdateStatus::Available {
+                tag: "b200".to_owned()
+            }),
+            "launch {launch}"
+        );
+    }
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+
+    // Three days on, the list is asked for again.
+    let later = now() + 3 * 24 * HOUR_MS;
+    check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may_not,
+        later,
+    )
+    .await
+    .expect("check");
+    assert_eq!(net.texts.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn with_a_server_running_ten_checks_make_one_list_request_and_the_first_free_one_installs() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    for check in 0..10 {
+        let at = now() + check * 2 * HOUR_MS;
+        let status = check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            8.0,
+            false,
+            false,
+            may_not,
+            at,
+        )
+        .await;
+        assert_eq!(
+            status.ok(),
+            Some(UpdateStatus::Available {
+                tag: "b200".to_owned()
+            })
+        );
+    }
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+
+    // The server stopped: the recorded build is installed without fetching the list again.
+    let free = now() + 21 * HOUR_MS;
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        free,
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+    let meta = draggy_engine::binary_manager::read_engine_meta(&llama);
+    assert!(meta.get("available").is_none());
+}
+
+#[tokio::test]
+async fn a_server_started_during_the_download_keeps_the_build_for_the_next_check() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    // Free when the check starts, a model running by the time the download is done.
+    let asked = AtomicUsize::new(0);
+    let started_meanwhile = || std::future::ready(asked.fetch_add(1, Ordering::Relaxed) == 0);
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        started_meanwhile,
+        now(),
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Available {
+            tag: "b200".to_owned()
+        })
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    let stage = PathBuf::from(format!("{}.update-staging", llama.display()));
+    assert!(stage.join("engine").join("llama-server").exists());
+    assert!(!stage.join("_work").exists());
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+
+    // The next check with no server swaps the kept build in, with no download and no list.
+    let later = now() + HOUR_MS;
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        later,
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 1);
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+}
+
+/// Write-protects the engine folder, so the swap moves it aside but cannot delete the files in it, as a held file does.
+#[cfg(unix)]
+fn hold_files(dir: &Path, held: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if held { 0o555 } else { 0o755 };
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("set mode");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_engine_that_cannot_be_deleted_yet_does_not_fail_the_update() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, net) = b200_waits(user_data.path());
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+    hold_files(&llama, true);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
+        })
+    );
+    let old = PathBuf::from(format!("{}.old", llama.display()));
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+    assert!(old.exists());
+
+    // Once the file is let go, the next check removes it.
+    hold_files(&old, false);
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Recent));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_check_puts_back_an_engine_a_swap_left_in_the_old_folder_and_clears_a_cut_download() {
+    // A quit between the swap's two renames leaves the engine in `llama.old`; one mid-download leaves the staging folder.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = platform.engine_dir(user_data.path());
+    let old = PathBuf::from(format!("{}.old", llama.display()));
+    installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    fs::rename(&llama, &old).expect("move aside");
+    write(
+        &PathBuf::from(format!("{}.update-staging", llama.display())).join("partial.tar.gz"),
+        "ab",
+    );
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&releases(&[]), b"abc");
+    let extract = FakeExtract { files: vec![] };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        true,
+        may_not,
+        now(),
+    )
+    .await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    assert_eq!(left_beside(&llama), Vec::<String>::new());
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn an_update_without_a_published_checksum_is_never_downloaded() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let unchecked = release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )
+    .replace(&format!(r#","digest":"{ABC_SHA256}""#), "");
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&releases(&[unchecked]), b"abc");
+    let extract = FakeExtract {
+        files: vec!["llama-server", "libggml-vulkan.so"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        true,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]
@@ -729,17 +1187,35 @@ async fn a_recent_check_is_not_repeated_unless_forced() {
     let kit = update_kit(&runner, &net, &extract, &policy, &clock);
 
     assert_eq!(
-        check_for_update(&kit, &platform, user_data.path(), 8.0, false, false, now())
-            .await
-            .ok(),
+        check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            8.0,
+            false,
+            false,
+            may,
+            now()
+        )
+        .await
+        .ok(),
         Some(UpdateStatus::Current {
             tag: Some("b100".to_owned())
         })
     );
     assert_eq!(
-        check_for_update(&kit, &platform, user_data.path(), 8.0, false, false, now())
-            .await
-            .ok(),
+        check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            8.0,
+            false,
+            false,
+            may,
+            now()
+        )
+        .await
+        .ok(),
         Some(UpdateStatus::Recent)
     );
     assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
@@ -777,13 +1253,22 @@ async fn a_build_that_will_not_start_is_never_staged_and_is_remembered() {
     let clock = || now();
     let kit = update_kit(&runner, &net, &extract, &policy, &clock);
 
-    let status =
-        check_for_update(&kit, &platform, user_data.path(), 8.0, false, false, now()).await;
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await;
     assert!(
-        matches!(status, Ok(UpdateStatus::Failed { ref error }) if error.contains("does not start")),
+        matches!(status, Ok(UpdateStatus::Failed { ref error, .. }) if error.contains("does not start")),
         "got {status:?}"
     );
-    assert!(!PathBuf::from(format!("{}.pending", llama.display())).exists());
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
     let meta = draggy_engine::binary_manager::read_engine_meta(&llama);
     assert_eq!(
         meta.get("failedTags")
@@ -792,47 +1277,343 @@ async fn a_build_that_will_not_start_is_never_staged_and_is_remembered() {
         Some(1)
     );
 
-    let again = check_for_update(&kit, &platform, user_data.path(), 8.0, false, true, now()).await;
+    let again = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        true,
+        may,
+        now(),
+    )
+    .await;
     assert_eq!(again.ok(), Some(UpdateStatus::Current { tag: None }));
 }
 
 #[tokio::test]
-async fn a_faster_build_for_the_gpu_is_staged_at_the_same_version() {
+async fn a_vulkan_engine_on_an_nvidia_card_moves_to_cuda_at_the_next_update() {
+    // U26 (13b): a Vulkan or CPU folder moves to CUDA once an NVIDIA driver is present.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &[
+            "llama-b200-bin-ubuntu-cuda-12.4-x64.tar.gz",
+            "cudart-llama-b200-bin-ubuntu-cuda-12.4-x64.tar.gz",
+            "llama-b200-bin-ubuntu-vulkan-x64.tar.gz",
+        ],
+    )]);
+    let runner = ScriptedRunner::new(vec![
+        ("nvidia-smi", true, "8.6, 550.10\n"),
+        (
+            "--version",
+            true,
+            "version: 0.25.1 (build 200, commit abc)\n",
+        ),
+        (
+            "--list-devices",
+            true,
+            "Available devices:\n  CUDA0: NVIDIA GeForce RTX 3090\n",
+        ),
+    ]);
+    let net = FakeNet::new(&listing, b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, true).await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "cuda-12.4".to_owned()
+        })
+    );
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 2);
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+}
+
+#[tokio::test]
+async fn a_linux_rocm_engine_gets_the_newer_rocm_build() {
+    // A new install on an AMD card gets Vulkan; a folder that already holds ROCm keeps it.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = platform.engine_dir(user_data.path());
+    write(&llama.join("llama-server"), "x");
+    write(&llama.join("libggml-hip.so"), "x");
+    write(
+        &llama.join("engine.json"),
+        r#"{"tag":"b100","variant":"rocm-7.1"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &[
+            "llama-b200-bin-ubuntu-rocm-7.1-x64.tar.gz",
+            "llama-b200-bin-ubuntu-vulkan-x64.tar.gz",
+        ],
+    )]);
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&listing, b"abc");
+    let extract = FakeExtract {
+        files: vec!["llama-server", "libggml-hip.so"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        16.0,
+        false,
+        true,
+        may,
+        now(),
+    )
+    .await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "rocm-7.1".to_owned()
+        })
+    );
+    assert!(llama.join("libggml-hip.so").exists());
+    assert!(!llama.join("libggml-vulkan.so").exists());
+}
+
+/// A check against one release list with the vulkan files unpacked, at build 100 on Linux.
+async fn check_once(
+    platform: &Platform,
+    user_data: &Path,
+    runner: &ScriptedRunner,
+    net: &FakeNet,
+    nvidia: bool,
+) -> Result<UpdateStatus, BinaryError> {
+    let extract = FakeExtract {
+        files: vec!["llama-server", "libggml-vulkan.so", "libggml-cuda.so"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(runner, net, &extract, &policy, &clock);
+    check_for_update(&kit, platform, user_data, 8.0, nvidia, true, may, now()).await
+}
+
+#[tokio::test]
+async fn a_release_without_the_installed_kind_of_build_is_skipped() {
     let user_data = tempfile::tempdir().expect("temp dir");
     let platform = linux();
     installed_engine(
         &platform,
         user_data.path(),
-        r#"{"tag":"b100","variant":"cuda-12.8"}"#,
+        r#"{"tag":"b100","variant":"cuda-12.4"}"#,
     );
-    let entry = format!(
-        r#"{{"tag_name":"b100","draft":false,"published_at":"{}","assets":[{{"name":"llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/a/b","digest":"{ABC_SHA256}","size":3}},{{"name":"cudart-llama-b100-bin-ubuntu-cuda-13.4-x64.tar.gz","browser_download_url":"https://github.com/a/c","digest":"{ABC_SHA256}","size":3}}]}}"#,
-        chrono_like(now() - 5 * 24 * 3600 * 1000)
-    );
-    let listing = releases(&[entry]);
+    // b200's CUDA job failed upstream, so only its Vulkan build exists; b150 still has CUDA.
+    let listing = releases(&[
+        release(
+            "b200",
+            4,
+            now(),
+            &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+        ),
+        release(
+            "b150",
+            5,
+            now(),
+            &[
+                "llama-b150-bin-ubuntu-cuda-12.4-x64.tar.gz",
+                "cudart-llama-b150-bin-ubuntu-cuda-12.4-x64.tar.gz",
+            ],
+        ),
+    ]);
     let runner = ScriptedRunner::new(vec![
-        ("nvidia-smi", true, "10.0, 580.10\n"),
+        ("nvidia-smi", true, "8.6, 550.10\n"),
         (
             "--version",
             true,
-            "version: 0.25.1 (build 100, commit abc)\n",
+            "version: 0.25.1 (build 150, commit abc)\n",
+        ),
+        (
+            "--list-devices",
+            true,
+            "Available devices:\n  CUDA0: NVIDIA GeForce RTX 3090\n",
         ),
     ]);
     let net = FakeNet::new(&listing, b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, true).await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b150".to_owned(),
+            variant: "cuda-12.4".to_owned()
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_file_replaced_on_a_settled_release_waits_three_days_too() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let yesterday = chrono_like(now() - 24 * 3600 * 1000);
+    let entry = release(
+        "b200",
+        9,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    );
+    let replaced = entry.replace(
+        r#""updated_at":"#,
+        &format!(r#""updated_at":"{yesterday}","old_updated_at":"#),
+    );
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&releases(&[replaced]), b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    assert_eq!(tag_in(&llama).as_deref(), Some("b100"));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_build_served_from_outside_the_llama_cpp_releases_is_never_downloaded() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let elsewhere = release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )
+    .replace(
+        "github.com/ggml-org/llama.cpp/",
+        "github.com/someone/llama.cpp/",
+    );
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let net = FakeNet::new(&releases(&[elsewhere]), b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    assert_eq!(net.downloads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn a_change_to_engine_json_during_the_check_is_kept() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )]);
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let mut net = FakeNet::new(&listing, b"abc");
+    let meta_file = llama.join("engine.json");
+    net.on_list = Some(Box::new(move || {
+        write(
+            &meta_file,
+            r#"{"tag":"b100","variant":"vulkan","failedTags":["b200"]}"#,
+        );
+    }));
+    let status = check_once(&platform, user_data.path(), &runner, &net, false).await;
+    assert_eq!(status.ok(), Some(UpdateStatus::Current { tag: None }));
+    let meta = draggy_engine::binary_manager::read_engine_meta(&llama);
+    assert_eq!(meta.get("failedTags"), Some(&serde_json::json!(["b200"])));
+    assert!(meta.get("lastCheck").is_some());
+}
+
+/// A runner that write-protects the engine's parent folder for a moment when the staged build is probed, as
+/// antivirus holding the new files does on Windows.
+#[cfg(unix)]
+struct HeldFolderRunner {
+    inner: ScriptedRunner,
+    folder: PathBuf,
+}
+
+#[cfg(unix)]
+impl CommandRunner for HeldFolderRunner {
+    async fn run(&self, spec: ProcessSpec) -> Option<CommandOutput> {
+        use std::os::unix::fs::PermissionsExt;
+        if spec.program.to_string_lossy().contains("update-staging") {
+            fs::set_permissions(&self.folder, fs::Permissions::from_mode(0o555)).expect("hold");
+            let folder = self.folder.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(60));
+                fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("release");
+            });
+        }
+        self.inner.run(spec).await
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_build_still_moves_into_place_when_its_folder_is_briefly_held() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+    )]);
+    let runner = HeldFolderRunner {
+        inner: ScriptedRunner::new(STARTS.to_vec()),
+        folder: llama.parent().expect("parent").to_path_buf(),
+    };
+    let net = FakeNet::new(&listing, b"abc");
     let extract = FakeExtract {
-        files: vec!["llama-server", "libggml-cuda.so"],
+        files: vec!["llama-server", "libggml-vulkan.so"],
     };
     let policy = Mutex::new(UrlPolicy::new());
     let clock = || now();
-    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
-
-    let status =
-        check_for_update(&kit, &platform, user_data.path(), 16.0, true, false, now()).await;
+    let kit = Toolkit {
+        runner: &runner,
+        downloader: &net,
+        extractor: &extract,
+        policy: &policy,
+        clock: &clock,
+    };
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        true,
+        may,
+        now(),
+    )
+    .await;
     assert_eq!(
         status.ok(),
-        Some(UpdateStatus::Staged {
-            tag: "b100".to_owned(),
-            variant: "cuda-13.4".to_owned()
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "vulkan".to_owned()
         })
     );
 }
@@ -848,9 +1629,18 @@ async fn an_update_check_without_an_engine_does_nothing() {
     let clock = || now();
     let kit = update_kit(&runner, &net, &extract, &policy, &clock);
     assert_eq!(
-        check_for_update(&kit, &platform, user_data.path(), 0.0, false, false, now())
-            .await
-            .ok(),
+        check_for_update(
+            &kit,
+            &platform,
+            user_data.path(),
+            0.0,
+            false,
+            false,
+            may,
+            now()
+        )
+        .await
+        .ok(),
         Some(UpdateStatus::NoEngine)
     );
 }
@@ -1906,6 +2696,16 @@ async fn a_model_start_says_why_it_installs() {
         reason(empty.path().to_path_buf()).await,
         "found no engine; installing it"
     );
+    let interrupted = tempfile::tempdir().expect("temp dir");
+    let llama = platform.engine_dir(interrupted.path());
+    write(
+        &PathBuf::from(format!("{}.old", llama.display())).join("llama-server.exe"),
+        "x",
+    );
+    assert_eq!(
+        reason(interrupted.path().to_path_buf()).await,
+        "found the engine an interrupted update left aside; putting it back"
+    );
     for (old, backend, why) in [
         (
             "rocm-10.0",
@@ -2050,4 +2850,323 @@ async fn a_rocm_repair_downloads_vulkan_and_never_adopts_a_server_on_path() {
     assert_eq!(meta.get("variant").and_then(|v| v.as_str()), Some("vulkan"));
     assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b500"));
     assert!(!llama.join("ggml-base.dll").exists());
+}
+
+#[tokio::test]
+async fn a_vulkan_engine_with_a_cached_vulkan_update_upgrades_to_cuda_once_nvidia_appears() {
+    // U26: if a Vulkan update was cached inside the 3-day window before an NVIDIA driver appeared,
+    // the next check ignores the stale Vulkan record, fetches the release list, and moves to CUDA.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = platform.engine_dir(user_data.path());
+    engine_left_by(&llama, "llama-server", "libggml-vulkan.so", "vulkan");
+    let listing = releases(&[release(
+        "b500",
+        10,
+        now(),
+        &[
+            "llama-b500-bin-ubuntu-vulkan-x64.tar.gz",
+            "llama-b500-bin-ubuntu-cuda-12.8-x64.tar.gz",
+            "cudart-llama-b500-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        ],
+    )]);
+    let net = FakeNet::new(&listing, b"abc");
+    let runner = ScriptedRunner::new(vec![
+        ("nvidia-smi", true, "8.9, 580.12\n"),
+        (
+            "--version",
+            true,
+            "version: 0.25.1 (build 500, commit abc)\n",
+        ),
+        (
+            "--list-devices",
+            true,
+            "Available devices:\n  CUDA0: NVIDIA GeForce RTX 3090\n",
+        ),
+    ]);
+    let extract = FakeExtract {
+        files: vec!["llama-server", "libggml-cuda.so"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = toolkit(&runner, &net, &extract, &policy, &clock);
+
+    // First check (before NVIDIA driver, auto-update off) caches only the Vulkan asset in `available`.
+    let first = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        24.0,
+        false,
+        false,
+        may_not,
+        now(),
+    )
+    .await
+    .expect("first check");
+    assert_eq!(
+        first,
+        UpdateStatus::Available {
+            tag: "b500".to_owned()
+        }
+    );
+    assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+
+    // An hour later (still inside the 3-day window) an NVIDIA driver is present: must not stay on Vulkan.
+    let second = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        24.0,
+        true,
+        false,
+        may,
+        now() + HOUR_MS,
+    )
+    .await
+    .expect("second check");
+    assert_eq!(
+        second,
+        UpdateStatus::Installed {
+            tag: "b500".to_owned(),
+            variant: "cuda-12.8".to_owned(),
+        }
+    );
+    assert_eq!(net.texts.load(Ordering::Relaxed), 2);
+    assert!(llama.join("libggml-cuda.so").exists());
+    assert!(!llama.join("libggml-vulkan.so").exists());
+}
+
+#[tokio::test]
+async fn a_vulkan_engine_on_nvidia_skips_a_release_without_cuda_for_one_with_cuda() {
+    // U26: when NVIDIA is present, a release missing its CUDA job must be skipped instead of settling for Vulkan.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = installed_engine(
+        &platform,
+        user_data.path(),
+        r#"{"tag":"b100","variant":"vulkan"}"#,
+    );
+    let listing = releases(&[
+        release(
+            "b200",
+            4,
+            now(),
+            &["llama-b200-bin-ubuntu-vulkan-x64.tar.gz"],
+        ),
+        release(
+            "b150",
+            5,
+            now(),
+            &[
+                "llama-b150-bin-ubuntu-cuda-12.4-x64.tar.gz",
+                "cudart-llama-b150-bin-ubuntu-cuda-12.4-x64.tar.gz",
+            ],
+        ),
+    ]);
+    let runner = ScriptedRunner::new(vec![
+        ("nvidia-smi", true, "8.6, 550.10\n"),
+        (
+            "--version",
+            true,
+            "version: 0.25.1 (build 150, commit abc)\n",
+        ),
+        (
+            "--list-devices",
+            true,
+            "Available devices:\n  CUDA0: NVIDIA GeForce RTX 3090\n",
+        ),
+    ]);
+    let net = FakeNet::new(&listing, b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, true).await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b150".to_owned(),
+            variant: "cuda-12.4".to_owned(),
+        })
+    );
+    assert_eq!(tag_in(&llama).as_deref(), Some("b150"));
+}
+
+#[tokio::test]
+async fn a_cpu_engine_on_nvidia_moves_to_cuda_at_the_next_update() {
+    // U26: a CPU folder moves to CUDA once an NVIDIA driver is present.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let platform = linux();
+    let llama = platform.engine_dir(user_data.path());
+    write(&llama.join("llama-server"), "x");
+    write(
+        &llama.join("engine.json"),
+        r#"{"tag":"b100","variant":"cpu"}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        4,
+        now(),
+        &[
+            "llama-b200-bin-ubuntu-x64.tar.gz",
+            "llama-b200-bin-ubuntu-cuda-12.4-x64.tar.gz",
+            "cudart-llama-b200-bin-ubuntu-cuda-12.4-x64.tar.gz",
+        ],
+    )]);
+    let runner = ScriptedRunner::new(vec![
+        ("nvidia-smi", true, "8.6, 550.10\n"),
+        (
+            "--version",
+            true,
+            "version: 0.25.1 (build 200, commit abc)\n",
+        ),
+        (
+            "--list-devices",
+            true,
+            "Available devices:\n  CUDA0: NVIDIA GeForce RTX 3090\n",
+        ),
+    ]);
+    let net = FakeNet::new(&listing, b"abc");
+    let status = check_once(&platform, user_data.path(), &runner, &net, true).await;
+    assert_eq!(
+        status.ok(),
+        Some(UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "cuda-12.4".to_owned(),
+        })
+    );
+    assert_eq!(tag_in(&llama).as_deref(), Some("b200"));
+}
+
+#[tokio::test]
+async fn a_kept_windows_rocm_engine_updates_to_rocm_and_the_next_start_probes_the_new_build() {
+    // A Windows ROCm folder whose card_probe passed updates to the newer ROCm build; the new build's engine.json
+    // carries no `usesCard`, so the next model start probes it and replaces it with Vulkan if it no longer uses the card.
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let local = tempfile::tempdir().expect("temp dir");
+    let platform = windows_with(local.path(), "");
+    let llama = platform.engine_dir(user_data.path());
+    write(&llama.join("llama-server.exe"), "x");
+    write(&llama.join("ggml-hip.dll"), "x");
+    write(
+        &llama.join("engine.json"),
+        r#"{"tag":"b100","variant":"rocm-10.0","usesCard":{"tag":"b100","answer":true}}"#,
+    );
+    let listing = releases(&[release(
+        "b200",
+        5,
+        now(),
+        &[
+            "llama-b200-bin-win-rocm-10.0-x64.zip",
+            "llama-b200-bin-win-vulkan-x64.zip",
+        ],
+    )]);
+    let runner = ScriptedRunner::new(vec![
+        (
+            "--version",
+            true,
+            "version: 0.25.1 (build 200, commit abc)\n",
+        ),
+        ("llama-bench", true, BENCH_ON_THE_CPU),
+    ]);
+    let net = FakeNet::new(&listing, b"abc");
+    let extract = FakeExtract {
+        files: vec!["llama-server.exe", "ggml-hip.dll"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        20.0,
+        false,
+        true,
+        may,
+        now(),
+    )
+    .await
+    .expect("update succeeds");
+    assert_eq!(
+        status,
+        UpdateStatus::Installed {
+            tag: "b200".to_owned(),
+            variant: "rocm-10.0".to_owned(),
+        }
+    );
+    let meta = read_engine_meta(&llama);
+    assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b200"));
+    assert!(meta.get("usesCard").is_none());
+
+    // Next model start probes b200 via llama-bench; because the probe says CPU-only, it repairs to Vulkan.
+    let vulkan_extract = FakeExtract {
+        files: vec!["llama-server.exe", "ggml-vulkan.dll"],
+    };
+    let repair_kit = toolkit(&runner, &net, &vulkan_extract, &policy, &clock);
+    let started = server_for_start(
+        &runner,
+        &platform,
+        user_data.path(),
+        20.0,
+        false,
+        false,
+        &AtomicBool::new(false),
+        |_| {
+            ensure_engine_ready(
+                &repair_kit,
+                &platform,
+                user_data.path(),
+                20.0,
+                false,
+                &no_progress,
+            )
+        },
+    )
+    .await;
+    assert_eq!(started, Ok(llama.join("llama-server.exe")));
+    assert_eq!(probes(&runner), 1);
+    let repaired = read_engine_meta(&llama);
+    assert_eq!(
+        repaired.get("variant").and_then(|v| v.as_str()),
+        Some("vulkan")
+    );
+}
+
+#[tokio::test]
+async fn a_transient_download_failure_keeps_the_available_release_recorded() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let (platform, llama, mut net) = b200_waits(user_data.path());
+    net.fail_download = true;
+    let runner = ScriptedRunner::new(STARTS.to_vec());
+    let extract = FakeExtract {
+        files: VULKAN_FILES.to_vec(),
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || now();
+    let kit = update_kit(&runner, &net, &extract, &policy, &clock);
+
+    let status = check_for_update(
+        &kit,
+        &platform,
+        user_data.path(),
+        8.0,
+        false,
+        false,
+        may,
+        now(),
+    )
+    .await
+    .expect("check answers");
+
+    assert!(
+        matches!(status, UpdateStatus::Failed { ref tag, .. } if tag == "b200"),
+        "got {status:?}"
+    );
+    let meta = read_engine_meta(&llama);
+    assert_eq!(
+        meta.get("available")
+            .and_then(|v| v.get("tag_name"))
+            .and_then(|v| v.as_str()),
+        Some("b200")
+    );
+    assert!(meta.get("failedTags").is_none());
 }
