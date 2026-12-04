@@ -1,10 +1,10 @@
 //! Handlers for the storage channels: chats, workspaces, key-value settings, metrics, checkpoints and
 //! first-run setup. They answer in the Electron-era shapes, since the renderer is unchanged.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace};
+use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace, WorkspaceKind};
 use draggy_tools::files::{FileOps, OnDisk};
 use draggy_tools::fs_guard::Guard;
 use serde_json::{Map, Value, json};
@@ -590,10 +590,25 @@ async fn workspace_save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
             Ok(workspace) => workspace,
             Err(error) => return Ok(refused(&error.to_string())),
         };
+    if !root_is_absolute(&workspace) {
+        return Ok(refused("The project folder is not available."));
+    }
     with_storage(&app, "workspace", closed(), move |storage| {
         Ok(json!({ "success": true, "workspace": storage.save_workspace(&workspace)? }))
     })
     .await
+}
+
+/// Windows reads `C:name` or `\name` against the app's own folder, which would then be mounted as the project.
+fn root_is_absolute(workspace: &Workspace) -> bool {
+    match workspace
+        .root_path
+        .as_deref()
+        .filter(|root| !root.is_empty())
+    {
+        Some(root) => Path::new(root).is_absolute(),
+        None => workspace.kind != WorkspaceKind::Project,
+    }
 }
 
 async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -727,6 +742,43 @@ mod tests {
         assert_eq!(checkpoint_id(Some(&json!(4.5))), None);
         assert_eq!(checkpoint_id(Some(&json!("4"))), None);
         assert_eq!(checkpoint_id(None), None);
+    }
+
+    fn saves(kind: WorkspaceKind, root: Option<&str>) -> bool {
+        root_is_absolute(&Workspace {
+            id: "p".into(),
+            kind,
+            root_path: root.map(str::to_owned),
+            ..Workspace::default()
+        })
+    }
+
+    #[test]
+    fn a_project_folder_must_be_a_full_path() {
+        assert!(!saves(WorkspaceKind::Project, Some("C:name")));
+        assert!(!saves(WorkspaceKind::Project, Some("name")));
+        assert!(!saves(WorkspaceKind::Project, Some(r"..\name")));
+        assert!(!saves(WorkspaceKind::Project, Some("")));
+        assert!(!saves(WorkspaceKind::Project, None));
+        assert!(!saves(WorkspaceKind::Chat, Some("name")));
+        assert!(saves(WorkspaceKind::Chat, None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_project_folder_may_be_a_drive_or_a_share() {
+        assert!(!saves(WorkspaceKind::Project, Some(r"\name")));
+        assert!(saves(WorkspaceKind::Project, Some(r"C:\Users\p\proj")));
+        assert!(saves(WorkspaceKind::Project, Some(r"C:\Users\p\proj\")));
+        assert!(saves(WorkspaceKind::Project, Some(r"\\server\share\proj")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_project_folder_starts_at_the_root() {
+        assert!(saves(WorkspaceKind::Project, Some("/home/p/proj")));
+        assert!(saves(WorkspaceKind::Project, Some("/home/p/proj/")));
+        assert!(saves(WorkspaceKind::Project, Some("//server/share/proj")));
     }
 
     #[test]
