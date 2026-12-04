@@ -1518,16 +1518,36 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
+export type SandboxTier = "minimal" | "standard" | "full";
+
+export interface SandboxTierInfo {
+  id: SandboxTier;
+  packages: string[];
+  /** Exact pinned download size in bytes when published, or `null` until the image is pinned. */
+  downloadBytes: number | null;
+  pinned: boolean;
+}
+
+interface SandboxStatusMeta {
+  /** Tier of the image actually installed on disk (null when not installed). */
+  tier?: SandboxTier | null;
+  selectedTier?: SandboxTier;
+  tiers?: SandboxTierInfo[];
+  hostFreeBytes?: number;
+  lowDiskWarn?: boolean;
+  lowDiskBlock?: boolean;
+}
+
 /** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
 export type SandboxStatus =
-  | { state: "loading" }
-  | { state: "macos" }
-  | { state: "ready" }
+  | ({ state: "loading" } & SandboxStatusMeta)
+  | ({ state: "macos" } & SandboxStatusMeta)
+  | ({ state: "ready" } & SandboxStatusMeta)
   /** `resume` on Windows: the user asked for the setup before Windows restarted, and only the download is left. */
-  | { state: "missing"; bytes: number; resume?: boolean }
+  | ({ state: "missing"; bytes: number; resume?: boolean } & SandboxStatusMeta)
   /** Windows: WSL is missing or too old. The Draggy installer sets it up; the app does not, since it needs administrator rights. */
-  | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }
-  | {
+  | ({ state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number } & SandboxStatusMeta)
+  | ({
       state: "unavailable";
       reason:
         | "arch"
@@ -1541,9 +1561,9 @@ export type SandboxStatus =
         | "wslOld"
         | "noVirtualization"
         | "restartPending";
-    }
+    } & SandboxStatusMeta)
   /** Windows: WSL answered with an error none of the reasons explain. */
-  | { state: "failed"; error: string };
+  | ({ state: "failed"; error: string } & SandboxStatusMeta);
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -1672,6 +1692,8 @@ export interface AppSettings {
   priceRefresh?: boolean;
   /** Linux: commands in the sandbox VM may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
+  /** Chosen preinstalled sandbox app tier (minimal, standard, full). */
+  sandboxTier?: SandboxTier;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
 }
@@ -2223,8 +2245,10 @@ declare global {
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
         status: () => Promise<SandboxStatus>;
-        /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
-        install: () => Promise<{ success: boolean; error?: string }>;
+        /** Downloads and sets up the VM (or switches to the chosen tier). Call it only after the user agreed. */
+        install: (options?: { tier?: SandboxTier }) => Promise<{ success: boolean; tier?: SandboxTier; error?: string }>;
+        /** Saves the preferred sandbox tier during Setup without downloading yet. */
+        setTier: (tier: SandboxTier) => Promise<{ success: boolean; tier?: SandboxTier; error?: string }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,

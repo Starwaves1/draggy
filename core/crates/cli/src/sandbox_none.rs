@@ -33,6 +33,6 @@ pub fn status() -> u8 {
     1
 }
 
-pub fn install(_: Option<&Path>) -> u8 {
+pub fn install(_: Option<&Path>, _: Option<&str>) -> u8 {
     status()
 }

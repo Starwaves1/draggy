@@ -290,7 +290,8 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     sandbox: {
       status: () => ipc.invoke("sandbox:status"),
-      install: () => ipc.invoke("sandbox:install"),
+      install: (options) => (options ? ipc.invoke("sandbox:install", options) : ipc.invoke("sandbox:install")),
+      setTier: (tier) => ipc.invoke("sandbox:setTier", tier),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
     },

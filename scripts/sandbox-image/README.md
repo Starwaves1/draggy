@@ -1,6 +1,6 @@
 # Sandbox image
 
-`build.sh` builds the Debian guest that the command sandbox will boot: Debian trixie with git, build-essential, python3, Node and npm, for amd64 and arm64. The app does not download or use it yet.
+`build.sh` builds the Debian guest images (`minimal`, `standard`, `full`) that the command sandbox boots: Debian trixie with git, build-essential, python3, Node and npm (plus additional preinstalled tools in `standard` and `full`), for amd64 and arm64.
 
 The output is two files per architecture, both compressed with zstd: the root filesystem as a tarball, for example `draggy-sandbox-trixie-20261130-amd64.tar.zst`, and the same files as an ext4 disk, `draggy-sandbox-trixie-20261130-amd64.ext4.zst`. libkrun on Linux and Virtualization.framework on macOS boot the disk. WSL containers on Windows import the tarball as an image with `WslcImportSessionImageFromFile`, which hands the file to Docker's image import.
 
@@ -33,28 +33,32 @@ To check a disk by hand, run `e2fsck -fn root.ext4`; it reports no errors and le
 You need Docker and Node. The build runs mmdebstrap as root inside a privileged container, so it works without sudo for any user who can run Docker. Build on a machine of the target architecture.
 
 ```bash
-bash scripts/sandbox-image/build.sh amd64 out
+bash scripts/sandbox-image/build.sh amd64 out minimal   # or standard, full
 sha256sum out/*.zst
 ```
 
-It prints the unpacked and compressed sizes. Each file must stay under 500 MB compressed.
+It prints the unpacked and compressed sizes and writes `/etc/draggy-tools.json` with the tier, snapshot, and installed package list.
+
+## Licensing and Debian source archive
+
+All packages come from Debian `main` at the pinned `snapshot.debian.org` timestamp, including GPL-licensed tools such as `git`, `gcc`, and Debian's `ffmpeg` (GPL-2+). Every image retains `/usr/share/doc/*/copyright`. Corresponding Debian source packages for every binary in a published image are archived at `https://snapshot.debian.org/archive/debian/<snapshot>/` and `https://snapshot.debian.org/archive/debian-security/<snapshot>/` (with `<snapshot>` from `app/scripts/sandbox-image-pin.json`).
 
 ## Check that the build is reproducible
 
-The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline and by hand from the Actions tab. Its `sandbox-image` artifact holds the tarballs, the disks and `SHA256SUMS.txt`.
+The Sandbox image workflow (`.github/workflows/sandbox-image.yml`) builds all three tiers (`minimal`, `standard`, `full`) for each architecture twice in separate jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, and fails when the two hashes differ or when a hash differs from the pin. It runs on pull requests that touch the pipeline and by hand from the Actions tab. Its `sandbox-image` artifact holds all tarballs, disks, and `SHA256SUMS.txt`.
 
 To compare by hand, build twice into two folders and compare the hashes.
 
 ## Update the pin
 
 1. Change `snapshot` to a newer timestamp, or change `packages`.
-2. Empty the `file`, `size` and `sha256` fields of both architectures and of their `disk`, so the workflow skips the pin check.
-3. Run the workflow on the branch. The Compare step prints the file name, size and SHA-256 of each file, the disk's under `<arch>.disk`.
+2. Empty the `file`, `size` and `sha256` fields for every tier (`minimal`, `standard`, `full`) and both architectures (and their `disk` entries), so the workflow skips the pin check.
+3. Run the workflow on the branch. The Compare step prints the file name, size and SHA-256 of each file (`<tier>.<arch>.tar` and `<tier>.<arch>.disk`, stored under `tiers.<tier>.<arch>` and `tiers.<tier>.<arch>.disk` in the pin).
 4. Write them into the pin. The next run then checks every build against it.
 
 ## Publish
 
-Run the workflow by hand on `main` with `publish` checked. It creates a release named `sandbox-image-<snapshot>` with both tarballs, both disks and `SHA256SUMS.txt`, and never marks it Latest, because installed apps read their update feeds from the latest release.
+Run the workflow by hand on `main` with `publish` checked. It creates a release named `sandbox-image-<snapshot>` with all three tiers for both architectures (6 tarballs and 6 ext4 disks) plus `SHA256SUMS.txt`, and never marks it Latest, because installed apps read their update feeds from the latest release.
 
 ## Boot it with libkrun (Linux)
 

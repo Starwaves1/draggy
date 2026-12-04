@@ -24,7 +24,7 @@ use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
        draggy acp [options]
-       draggy sandbox [install [--from <dir>]]
+       draggy sandbox [install [--tier <minimal|standard|full>] [--from <dir>]]
 
 Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
 
@@ -84,6 +84,7 @@ enum Command {
     Sandbox {
         install: bool,
         from: Option<PathBuf>,
+        tier: Option<String>,
     },
 }
 
@@ -323,23 +324,44 @@ fn parse_args(
 }
 
 fn sandbox_args(args: &[String]) -> Result<Command, String> {
-    match args {
-        [] => Ok(Command::Sandbox {
+    if args.is_empty() {
+        return Ok(Command::Sandbox {
             install: false,
             from: None,
-        }),
-        [install] if install == "install" => Ok(Command::Sandbox {
-            install: true,
-            from: None,
-        }),
-        [install, flag, folder] if install == "install" && flag == "--from" => {
-            Ok(Command::Sandbox {
-                install: true,
-                from: Some(PathBuf::from(folder)),
-            })
-        }
-        _ => Err("Use `draggy sandbox` or `draggy sandbox install [--from <dir>]`.".to_owned()),
+            tier: None,
+        });
     }
+    if args[0] != "install" {
+        return Err(
+            "Use `draggy sandbox` or `draggy sandbox install [--tier minimal|standard|full] [--from <dir>]`."
+                .to_owned(),
+        );
+    }
+    let mut from = None;
+    let mut tier = None;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--from" => {
+                from = Some(PathBuf::from(value_of("--from", args, &mut index)?));
+            }
+            "--tier" => {
+                tier = Some(value_of("--tier", args, &mut index)?.to_owned());
+            }
+            _ => {
+                return Err(
+                    "Use `draggy sandbox` or `draggy sandbox install [--tier minimal|standard|full] [--from <dir>]`."
+                        .to_owned(),
+                );
+            }
+        }
+        index += 1;
+    }
+    Ok(Command::Sandbox {
+        install: true,
+        from,
+        tier,
+    })
 }
 
 /// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
@@ -399,8 +421,12 @@ fn main() -> ExitCode {
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
         Ok(Command::Acp(options)) => ExitCode::from(acp::serve(&options)),
-        Ok(Command::Sandbox { install, from }) => ExitCode::from(if install {
-            sandbox::install(from.as_deref())
+        Ok(Command::Sandbox {
+            install,
+            from,
+            tier,
+        }) => ExitCode::from(if install {
+            sandbox::install(from.as_deref(), tier.as_deref())
         } else {
             sandbox::status()
         }),
@@ -442,14 +468,24 @@ mod tests {
             parse(&["sandbox"]),
             Ok(Command::Sandbox {
                 install: false,
-                from: None
+                from: None,
+                tier: None,
             })
         );
         assert_eq!(
             parse(&["sandbox", "install", "--from", "dl"]),
             Ok(Command::Sandbox {
                 install: true,
-                from: Some(PathBuf::from("dl"))
+                from: Some(PathBuf::from("dl")),
+                tier: None,
+            })
+        );
+        assert_eq!(
+            parse(&["sandbox", "install", "--tier", "standard"]),
+            Ok(Command::Sandbox {
+                install: true,
+                from: None,
+                tier: Some("standard".to_owned()),
             })
         );
         assert!(parse(&["sandbox", "remove"]).is_err());

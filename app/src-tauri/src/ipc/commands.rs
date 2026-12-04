@@ -24,6 +24,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "commands:cancel" => commands_cancel);
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:install" => sandbox_install);
+    register!(registry, "sandbox:setTier" => sandbox_set_tier);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
 }
@@ -50,9 +51,31 @@ async fn sandbox_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
     Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref()).await)
 }
 
-/// Downloads the sandbox. The renderer calls it only after the user agreed to the download.
-async fn sandbox_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref()).await)
+/// Downloads the sandbox (or switches to the requested tier). The renderer calls it only after user agreement.
+async fn sandbox_install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let raw_tier = opt_text(args.first(), "tier")
+        .or_else(|| args.first().and_then(Value::as_str).map(ToOwned::to_owned));
+    let tier = match raw_tier {
+        Some(raw) if !raw.trim().is_empty() => {
+            let Some(parsed) = draggy_tools::vm::setup::SandboxTier::parse(&raw) else {
+                return Ok(
+                    json!({ "success": false, "error": format!("Unknown sandbox tier: {raw}") }),
+                );
+            };
+            Some(parsed)
+        }
+        _ => None,
+    };
+    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref(), tier).await)
+}
+
+/// Saves the chosen sandbox tier during Setup without downloading yet.
+async fn sandbox_set_tier(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let raw = text(args.first());
+    let Some(tier) = draggy_tools::vm::setup::SandboxTier::parse(&raw) else {
+        return Ok(json!({ "success": false, "error": format!("Unknown sandbox tier: {raw}") }));
+    };
+    Ok(vm::set_tier(&data_dir(&app), tier))
 }
 
 /// Boots the VM for a chat that can run commands, so its first command does not wait for the boot.

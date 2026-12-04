@@ -3,6 +3,73 @@
   "suite": "trixie",
   "builder": "debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2",
   "packages": ["ca-certificates", "git", "build-essential", "python3", "nodejs", "npm"],
+  "tiers": {
+    "minimal": {
+      "packages": ["ca-certificates", "git", "build-essential", "python3", "nodejs", "npm"]
+    },
+    "standard": {
+      "packages": [
+        "ca-certificates",
+        "git",
+        "build-essential",
+        "python3",
+        "nodejs",
+        "npm",
+        "curl",
+        "jq",
+        "ripgrep",
+        "pandoc",
+        "poppler-utils",
+        "ffmpeg",
+        "imagemagick",
+        "sqlite3",
+        "tesseract-ocr",
+        "python3-numpy",
+        "python3-pandas",
+        "python3-scipy",
+        "python3-matplotlib",
+        "python3-pil",
+        "python3-openpyxl",
+        "python3-docx",
+        "python3-pypdf",
+        "python3-reportlab"
+      ]
+    },
+    "full": {
+      "packages": [
+        "ca-certificates",
+        "git",
+        "build-essential",
+        "python3",
+        "nodejs",
+        "npm",
+        "curl",
+        "jq",
+        "ripgrep",
+        "pandoc",
+        "poppler-utils",
+        "ffmpeg",
+        "imagemagick",
+        "sqlite3",
+        "tesseract-ocr",
+        "python3-numpy",
+        "python3-pandas",
+        "python3-scipy",
+        "python3-matplotlib",
+        "python3-pil",
+        "python3-openpyxl",
+        "python3-docx",
+        "python3-pypdf",
+        "python3-reportlab",
+        "libreoffice-writer-nogui",
+        "libreoffice-calc-nogui",
+        "libreoffice-impress-nogui",
+        "fonts-liberation",
+        "fonts-noto-core",
+        "graphviz"
+      ]
+    }
+  },
   "amd64": {
     "file": "draggy-sandbox-trixie-20261130-amd64.tar.zst",
     "size": 153468470,

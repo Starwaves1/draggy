@@ -1,24 +1,30 @@
 #!/usr/bin/env bash
-# Builds the sandbox guest root filesystem for one architecture from the pin, as a zstd tarball and a zstd ext4 disk named in the pin.
-# Usage: build.sh amd64|arm64 OUTDIR
+# Builds the sandbox guest root filesystem for one architecture and tier from the pin, as a zstd tarball and a zstd ext4 disk named in the pin.
+# Usage: build.sh amd64|arm64 OUTDIR [minimal|standard|full]
 set -euo pipefail
 
-arch="${1:?usage: build.sh amd64|arm64 OUTDIR}"
-out="${2:?usage: build.sh amd64|arm64 OUTDIR}"
+arch="${1:?usage: build.sh amd64|arm64 OUTDIR [minimal|standard|full]}"
+out="${2:?usage: build.sh amd64|arm64 OUTDIR [minimal|standard|full]}"
+tier="${3:-minimal}"
 case "$arch" in amd64 | arm64) ;; *) echo "unknown architecture $arch" >&2; exit 1 ;; esac
+case "$tier" in minimal | standard | full) ;; *) echo "unknown tier $tier" >&2; exit 1 ;; esac
 
 if [ -z "${IN_BUILDER:-}" ]; then
   here="$(cd "$(dirname "$0")" && pwd)"
   pin="$here/../../app/scripts/sandbox-image-pin.json"
   field() { node -p "[].concat(require(process.argv[1]).$1).join(',')" "$pin"; }
+  tier_packages() {
+    node -e 'const p = require(process.argv[1]); const t = p.tiers && p.tiers[process.argv[2]]; console.log((t ? t.packages : p.packages).join(","));' "$pin" "$tier"
+  }
   mkdir -p "$out"
   # mmdebstrap and its apt come from the pinned snapshot inside a pinned image, so every host builds with the same tools.
   # Root mode needs mounts, hence --privileged; the host only provides Docker.
   exec docker run --rm --privileged \
     -e IN_BUILDER=1 -e HOST_IDS="$(id -u):$(id -g)" \
-    -e SNAPSHOT="$(field snapshot)" -e SUITE="$(field suite)" -e PACKAGES="$(field packages)" \
+    -e SNAPSHOT="$(field snapshot)" -e SUITE="$(field suite)" \
+    -e TIER="$tier" -e PACKAGES="$(tier_packages)" \
     -v "$here/build.sh:/build.sh:ro" -v "$(cd "$out" && pwd):/out" \
-    "$(field builder)" bash /build.sh "$arch" /out
+    "$(field builder)" bash /build.sh "$arch" /out "$tier"
 fi
 
 debian="http://snapshot.debian.org/archive/debian/$SNAPSHOT"
@@ -33,6 +39,11 @@ apt-get -qq install -y --no-install-recommends mmdebstrap zstd e2fsprogs libarch
 
 # Snapshot Release files expire, so the guest's apt ignores Valid-Until; the dpkg excludes also stay for later installs.
 # mmdebstrap copies the builder's hostname and resolv.conf into the guest; the VM backend provides both.
+# Keep minimal bit-for-bit identical to the published 20261130 minimal pin; Standard and Full carry /etc/draggy-tools.json.
+extra_hooks=()
+if [ "$TIER" != "minimal" ]; then
+  extra_hooks+=(--customize-hook='perl -e '\''my @p = sort grep { length } split /,/, $ENV{PACKAGES}; my $pkgs = join(",\n    ", map { "\"$_\"" } @p); open my $fh, ">", "$ARGV[0]/etc/draggy-tools.json" or die $!; print $fh "{\n  \"tier\": \"$ENV{TIER}\",\n  \"snapshot\": \"$ENV{SNAPSHOT}\",\n  \"packages\": [\n    $pkgs\n  ]\n}\n";'\'' "$1"')
+fi
 mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGES" \
   --aptopt='Acquire::Check-Valid-Until "false"' --aptopt='Acquire::Retries "5"' \
   --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/info/*' \
@@ -40,10 +51,15 @@ mmdebstrap --mode=root --variant=apt --architectures="$arch" --include="$PACKAGE
   --dpkgopt='path-include=/usr/share/doc/*/copyright' \
   --customize-hook="find \"\$1/var/log\" -type f -delete" \
   --customize-hook="rm -f \"\$1/etc/hostname\" \"\$1/etc/resolv.conf\"" \
+  "${extra_hooks[@]}" \
   "$SUITE" /tmp/rootfs.tar \
   "deb $debian $SUITE main" "deb $debian $SUITE-updates main" "deb $security $SUITE-security main"
 
-base="draggy-sandbox-$SUITE-${SNAPSHOT%%T*}-$arch"
+if [ "$TIER" = "minimal" ]; then
+  base="draggy-sandbox-$SUITE-${SNAPSHOT%%T*}-$arch"
+else
+  base="draggy-sandbox-$TIER-$SUITE-${SNAPSHOT%%T*}-$arch"
+fi
 # A fixed UUID and hash seed plus SOURCE_DATE_EPOCH make the disk reproducible; the features are trixie's ext4 defaults, which both VM kernels read.
 # libarchive refuses UTF-8 path names under the builder's default POSIX locale.
 uuid=6d8f2a4e-1b3c-4e5f-9a7b-8c0d2e4f6a1b

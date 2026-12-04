@@ -17,7 +17,10 @@ mod host {
     use draggy_tools::spawn::CancelToken;
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
-    use draggy_tools::vm::setup::{Download, Status};
+    use draggy_tools::vm::setup::{
+        Download, ImageKind, LOW_DISK_BLOCK_BYTES, LOW_DISK_WARN_BYTES, SandboxTier, Status,
+        all_tiers, free_bytes, save_selected_tier,
+    };
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
     use serde_json::{Value, json};
@@ -87,25 +90,68 @@ mod host {
         return setup.status().await;
     }
 
-    /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
-    /// the restart WSL needs, so the renderer goes on with it.
+    /// The status, selected/installed tier metadata, disk headroom, and on Windows `resume`.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
-        let status = serde_json::to_value(current(setup).await)
+        let mut status = serde_json::to_value(current(setup).await)
             .unwrap_or_else(|error| json!({ "state": "failed", "error": error.to_string() }));
+        #[cfg(target_os = "linux")]
+        let (kind, installed_tier) = (ImageKind::Disk, setup.installed_tier());
+        #[cfg(windows)]
+        let (kind, installed_tier) = (ImageKind::Tarball, setup.installed_tier().await);
+        status["tier"] = json!(installed_tier);
+        status["selectedTier"] = json!(setup.tier());
+        status["tiers"] = json!(all_tiers(kind));
+        let sandbox_dir = data_dir.join("sandbox");
+        if let Some(free) = free_bytes(&sandbox_dir) {
+            status["hostFreeBytes"] = json!(free);
+            status["lowDiskWarn"] = json!(free < LOW_DISK_WARN_BYTES);
+            status["lowDiskBlock"] = json!(free < LOW_DISK_BLOCK_BYTES);
+        }
         #[cfg(windows)]
         if setup.resume_pending() {
-            let mut status = status;
             status["resume"] = json!(true);
-            return status;
         }
         status
     }
 
-    pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-        let setup = &vms(data_dir, resource_dir).setup;
-        match setup.install(fetch).await {
-            Ok(()) => json!({ "success": true }),
+    pub async fn install(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        tier: Option<SandboxTier>,
+    ) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        let outcome = match tier {
+            Some(chosen) => vms.setup.install_tier(chosen, fetch).await,
+            None => vms.setup.install(fetch).await,
+        };
+        match outcome {
+            Ok(()) => {
+                if tier.is_some() {
+                    // Stop running VMs so active projects boot the new tier image on their next command.
+                    vms.pool.stop_all().await;
+                    #[cfg(target_os = "linux")]
+                    vms.setup.sweep_projects();
+                }
+                json!({ "success": true, "tier": vms.setup.tier() })
+            }
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub fn set_tier(data_dir: &Path, tier: SandboxTier) -> Value {
+        #[cfg(target_os = "linux")]
+        let kind = ImageKind::Disk;
+        #[cfg(windows)]
+        let kind = ImageKind::Tarball;
+        if draggy_tools::vm::setup::pinned_for_tier(tier, kind).is_none() {
+            return json!({
+                "success": false,
+                "error": format!("The {} sandbox image is not published yet.", tier.as_str()),
+            });
+        }
+        match save_selected_tier(&data_dir.join("sandbox"), tier) {
+            Ok(()) => json!({ "success": true, "tier": tier }),
             Err(error) => json!({ "success": false, "error": error }),
         }
     }
@@ -363,14 +409,28 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     }
 }
 
-/// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
-/// the Draggy installer began before Windows restarted. It never runs an administrator step.
-pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+/// Downloads and sets up what is missing (or switches to `tier` when given).
+pub async fn install(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    tier: Option<draggy_tools::vm::setup::SandboxTier>,
+) -> Value {
     #[cfg(any(target_os = "linux", windows))]
-    return host::install(data_dir, resource_dir).await;
+    return host::install(data_dir, resource_dir, tier).await;
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = (data_dir, resource_dir);
+        let _ = (data_dir, resource_dir, tier);
+        json!({ "success": false })
+    }
+}
+
+/// Saves the chosen sandbox tier without triggering a download.
+pub fn set_tier(data_dir: &Path, tier: draggy_tools::vm::setup::SandboxTier) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::set_tier(data_dir, tier);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, tier);
         json!({ "success": false })
     }
 }

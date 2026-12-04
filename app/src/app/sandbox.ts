@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
-import type { SandboxGitNotice, SandboxStatus } from "../types";
+import type { SandboxGitNotice, SandboxStatus, SandboxTier } from "../types";
 
 export interface SandboxState {
   status: SandboxStatus;
@@ -66,13 +66,15 @@ export async function refreshSandbox(): Promise<void> {
   }
 }
 
-/** Downloads and sets up the VM. Call it only after the user agreed to the download. */
-export async function installSandbox(): Promise<void> {
+/** Downloads and sets up the VM (or switches its app tier). Call it only after the user agreed to the download. */
+export async function installSandbox(tier?: SandboxTier): Promise<boolean> {
   const api = window.draggy?.sandbox;
-  if (!api || state.installing) return;
+  if (!api || state.installing) return false;
   publish({ installing: true, failure: null });
+  let ok = false;
   try {
-    const answer = await api.install();
+    const answer = tier ? await api.install({ tier }) : await api.install();
+    ok = answer.success;
     publish({ failure: answer.success ? null : (answer.error ?? "") });
   } catch (error) {
     logRendererError("sandbox", "install failed", error);
@@ -80,6 +82,19 @@ export async function installSandbox(): Promise<void> {
   } finally {
     publish({ installing: false });
     await refreshSandbox();
+  }
+  return ok;
+}
+
+/** Saves the preferred sandbox tier without starting a download. */
+export async function selectSandboxTier(tier: SandboxTier): Promise<void> {
+  const api = window.draggy?.sandbox;
+  if (!api?.setTier) return;
+  try {
+    await api.setTier(tier);
+    await refreshSandbox();
+  } catch (error) {
+    logRendererError("sandbox", "setTier failed", error);
   }
 }
 

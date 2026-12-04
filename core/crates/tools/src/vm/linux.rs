@@ -11,8 +11,11 @@ use super::git_guard::Guarded;
 use super::krun::{KrunConfig, KrunSandbox};
 use super::layer::{self, Image, ProjectLayer};
 use super::pool::{IDLE_STOP, Pool};
-pub use super::setup::{Download, Status, Unavailable};
-use super::setup::{ImageKind, fetch_checked, pinned};
+pub use super::setup::{Download, SandboxTier, Status, Unavailable};
+use super::setup::{
+    ImageKind, check_free_space, default_tier, fetch_checked, pinned, pinned_for_tier,
+    save_selected_tier, saved_tier,
+};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
 
@@ -77,9 +80,48 @@ impl Setup {
             .find(|candidate| candidate.is_file())
     }
 
-    /// The root disk for this machine's architecture, unless none is pinned for it.
+    fn sandbox_root(&self) -> &Path {
+        self.dir.parent().unwrap_or(&self.dir)
+    }
+
+    /// Currently chosen preinstalled app tier.
+    /// Existing Minimal-only installs without `tier.json` keep booting Minimal once Standard is pinned.
+    pub fn tier(&self) -> SandboxTier {
+        if let Some(saved) = saved_tier(self.sandbox_root()) {
+            return saved;
+        }
+        if let Some(min) = pinned_for_tier(SandboxTier::Minimal, ImageKind::Disk)
+            && self.root_image(&min).is_file()
+        {
+            return SandboxTier::Minimal;
+        }
+        default_tier(ImageKind::Disk)
+    }
+
+    /// Saves the chosen preinstalled app tier without touching the network.
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        save_selected_tier(self.sandbox_root(), tier)
+    }
+
+    /// The root disk for this machine's architecture and selected tier, unless none is pinned for it.
     pub fn download(&self) -> Option<Download> {
-        pinned(ImageKind::Disk)
+        pinned_for_tier(self.tier(), ImageKind::Disk).or_else(|| pinned(ImageKind::Disk))
+    }
+
+    /// File name of the active unpacked root image (e.g. `draggy-sandbox-trixie-...-amd64.ext4`).
+    pub fn active_image_file(&self) -> Option<String> {
+        self.download()
+            .map(|image| image.file.trim_end_matches(".zst").to_owned())
+    }
+
+    /// Tier of the image actually installed on disk when ready, or `None` otherwise.
+    pub fn installed_tier(&self) -> Option<SandboxTier> {
+        let image = self.download()?;
+        if self.root_image(&image).is_file() {
+            Some(super::setup::tier_from_filename(&image.file))
+        } else {
+            None
+        }
     }
 
     /// Named after the pinned file, so a new pin is a new download.
@@ -170,6 +212,7 @@ impl Setup {
             return Ok(());
         }
         let zstd = self.tool("zstd").ok_or("zstd is not installed.")?;
+        check_free_space(&self.dir, image.size.saturating_mul(6))?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         let part = fetch_checked(&self.dir, &fetch, &image).await?;
         let unpacking = self.dir.join("root.unpacking");
@@ -194,6 +237,69 @@ impl Setup {
         }
         std::fs::rename(&unpacking, &root).map_err(|error| error.to_string())?;
         tracing::info!(target: "tools.vm", "sandbox installed");
+        Ok(())
+    }
+
+    /// Downloads and unpacks `tier`'s pinned image and saves `tier.json` only after the unpack succeeds.
+    /// Sweeps project layers built on an earlier image so the next boot starts cleanly on the new tier.
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        self.stage_tier_default(tier, fetch).await?;
+        self.sweep_projects();
+        Ok(())
+    }
+
+    /// Downloads and unpacks `tier`'s pinned image (if missing) and updates `tier.json` without
+    /// sweeping active project layers, so a running session is not disrupted mid-chat.
+    pub async fn stage_tier_default<F, Fut>(
+        &self,
+        tier: SandboxTier,
+        fetch: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        let image = pinned_for_tier(tier, ImageKind::Disk).ok_or_else(|| {
+            format!(
+                "The {} sandbox image is not published yet. Install Minimal and add apps on demand.",
+                tier.as_str()
+            )
+        })?;
+        let root = self.root_image(&image);
+        if root.is_file() {
+            self.set_tier(tier)?;
+            return Ok(());
+        }
+        let zstd = self.tool("zstd").ok_or("zstd is not installed.")?;
+        check_free_space(&self.dir, image.size.saturating_mul(6))?;
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        let part = fetch_checked(&self.dir, &fetch, &image).await?;
+        let unpacking = self.dir.join("root.unpacking");
+        let _ = std::fs::remove_file(&unpacking);
+        let result = run_tool(
+            &zstd,
+            &[
+                "-d".as_ref(),
+                "-q".as_ref(),
+                "--sparse".as_ref(),
+                part.as_os_str(),
+                "-o".as_ref(),
+                unpacking.as_os_str(),
+            ],
+        )
+        .await;
+        let _ = std::fs::remove_file(&part);
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&unpacking);
+            return Err(format!("The root disk could not be unpacked: {error}"));
+        }
+        std::fs::rename(&unpacking, &root).map_err(|error| error.to_string())?;
+        self.set_tier(tier)?;
+        tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox tier installed");
         Ok(())
     }
 

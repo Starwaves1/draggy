@@ -12,7 +12,7 @@ use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, run_in_vm};
 use draggy_tools::vm::git_guard::GitGuard;
 #[cfg(target_os = "linux")]
 use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
-use draggy_tools::vm::setup::{Download, Status, Unavailable};
+use draggy_tools::vm::setup::{Download, SandboxTier, Status, Unavailable};
 #[cfg(windows)]
 use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
 use tokio::runtime::Handle;
@@ -237,13 +237,21 @@ const NOT_READY: &str = if cfg!(windows) {
 
 /// `draggy sandbox`: what is set up and what is not.
 pub fn status() -> u8 {
-    match setup().and_then(|setup| Ok(current(&setup, runtime()?.handle()))) {
-        Ok(Status::Ready) => {
-            println!("{READY}");
+    match setup().and_then(|setup| {
+        let tier = setup.tier();
+        let current = current(&setup, runtime()?.handle());
+        Ok((tier, current))
+    }) {
+        Ok((tier, Status::Ready)) => {
+            println!("{READY} (tier: {})", tier.as_str());
             0
         }
-        Ok(status) => {
-            println!("{NOT_READY}: {}.", reason(&status));
+        Ok((tier, status)) => {
+            println!(
+                "{NOT_READY}: {} (selected tier: {}).",
+                reason(&status),
+                tier.as_str()
+            );
             0
         }
         Err(error) => {
@@ -255,8 +263,8 @@ pub fn status() -> u8 {
 
 /// `draggy sandbox install`: on Windows first WSL, when the user says yes, then the image; elsewhere the image.
 /// Files come from the releases or from `from`, a folder of the same files.
-pub fn install(from: Option<&Path>) -> u8 {
-    match install_steps(from, &mut std::io::stdin().lock()) {
+pub fn install(from: Option<&Path>, tier: Option<&str>) -> u8 {
+    match install_steps(from, tier, &mut std::io::stdin().lock()) {
         Ok(message) => {
             println!("{message}");
             0
@@ -268,8 +276,18 @@ pub fn install(from: Option<&Path>) -> u8 {
     }
 }
 
-fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<String, String> {
+fn install_steps(
+    from: Option<&Path>,
+    tier: Option<&str>,
+    answers: &mut dyn BufRead,
+) -> Result<String, String> {
     let setup = setup()?;
+    let requested_tier = match tier {
+        Some(raw) => Some(SandboxTier::parse(raw).ok_or_else(|| {
+            format!("Unknown sandbox tier `{raw}`. Use minimal, standard, or full.")
+        })?),
+        None => None,
+    };
     let runtime = runtime()?;
     let mut status = current(&setup, runtime.handle());
     if let Status::NeedsWsl { reason, bytes } = status {
@@ -291,12 +309,14 @@ fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<Strin
         }
     }
     match status {
-        Status::Ready => return Ok("The sandbox is already set up.".to_owned()),
-        Status::Missing { .. } => {}
+        Status::Ready if requested_tier.is_none() => {
+            return Ok("The sandbox is already set up.".to_owned());
+        }
+        Status::Ready | Status::Missing { .. } => {}
         other => return Err(format!("{}.", reason(&other))),
     }
     let from = from.map(Path::to_path_buf);
-    runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
+    let do_fetch = move |download: Download, dest: PathBuf| {
         let from = from.clone();
         async move {
             eprintln!(
@@ -308,8 +328,19 @@ fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<Strin
                 .await
                 .map_err(|error| error.to_string())?
         }
-    }))?;
-    Ok("The sandbox is set up.".to_owned())
+    };
+    if let Some(target_tier) = requested_tier {
+        runtime.block_on(setup.install_tier(target_tier, do_fetch))?;
+        return Ok(format!(
+            "The sandbox is set up (tier: {}).",
+            target_tier.as_str()
+        ));
+    }
+    runtime.block_on(setup.install(do_fetch))?;
+    Ok(format!(
+        "The sandbox is set up (tier: {}).",
+        setup.tier().as_str()
+    ))
 }
 
 /// Runs `install_wsl`, the step behind Windows' administrator prompt, only once the user answered yes.
