@@ -125,25 +125,68 @@ async fn a_project_keeps_what_commands_install_and_another_project_does_not_see_
     world.reset(&[name_a, name_b]).await;
 }
 
+/// What a second process says when it starts `project`: this test binary again, running `second_process`.
+async fn second_start(projects: &Path, project: &Path) -> String {
+    let exe = std::env::current_exe().expect("this test");
+    let args = ["second_process", "--exact", "--ignored", "--nocapture"];
+    let output = draggy_tools::spawn::exec_hidden(&exe, &args, |command| {
+        command
+            .env("DRAGGY_SECOND_PROJECTS", projects)
+            .env("DRAGGY_SECOND_PROJECT", project);
+    })
+    .await
+    .expect("runs");
+    let said = String::from_utf8_lossy(&output.stdout);
+    said.lines()
+        .find_map(|line| line.strip_prefix("SECOND "))
+        .unwrap_or("nothing")
+        .to_string()
+}
+
 #[tokio::test]
-async fn a_second_start_on_a_project_in_use_is_refused_until_the_first_stops() {
+#[ignore = "the second process of the test below"]
+async fn second_process() {
+    let (Some(projects), Some(project)) = (
+        std::env::var_os("DRAGGY_SECOND_PROJECTS"),
+        std::env::var_os("DRAGGY_SECOND_PROJECT"),
+    ) else {
+        return;
+    };
+    let config = config(projects.as_ref(), project.as_ref(), "20261130T000000Z").expect("image");
+    let asked = Instant::now();
+    match WslcSandbox::start(config).await {
+        Ok(vm) => {
+            println!("SECOND started");
+            vm.stop().await;
+        }
+        Err(error) => println!("SECOND {error} in {} ms", asked.elapsed().as_millis()),
+    }
+}
+
+#[tokio::test]
+async fn a_second_process_on_a_project_in_use_is_refused_at_once_until_the_first_stops() {
     let world = World::new(&["a"]);
     let (projects, a) = (world.projects(), world.project("a"));
     let Some(first) = boot(&projects, &a).await else {
         return;
     };
-    let config = config(&projects, &a, "20261130T000000Z").expect("configured");
-    let refused = Instant::now();
-    let error = WslcSandbox::start(config.clone())
-        .await
-        .err()
-        .expect("refused");
-    assert!(matches!(error, SandboxError::InUse), "{error}");
-    eprintln!("refused in {} ms", refused.elapsed().as_millis());
+    let said = second_start(&projects, &a).await;
+    eprintln!("second process: {said}");
+    assert!(said.contains("open in another Draggy window"), "{said}");
+    let refused_in: u128 = said
+        .rsplit(" in ")
+        .next()
+        .and_then(|ms| ms.strip_suffix(" ms"))
+        .and_then(|ms| ms.parse().ok())
+        .expect("timed");
+    assert!(refused_in < 1000, "at once: {said}");
     let name = first.name().to_string();
     first.stop().await;
-    let second = WslcSandbox::start(config).await.expect("free once stopped");
-    second.stop().await;
+    assert_eq!(
+        second_start(&projects, &a).await,
+        "started",
+        "free once stopped"
+    );
     world.reset(&[name]).await;
 }
 

@@ -55,6 +55,10 @@ impl Vm {
         request: CommandRequest,
     ) -> Result<CommandOutput, ShellError> {
         let result = run_in_vm(&self.vms.pool, project, self.network, request, None).await;
+        #[cfg(windows)]
+        if setup().is_ok_and(|setup| setup.take_fresh_notice(project)) {
+            self.notices.line(FRESH_PROJECT);
+        }
         self.notices
             .git(&GitGuard::global().notice_settled(project).await);
         result
@@ -167,6 +171,8 @@ fn unavailable(reason: Unavailable) -> String {
 /// Said once after a sweep deleted the layers made on the previous image.
 #[cfg(any(target_os = "linux", windows))]
 const FRESH_IMAGE: &str = "The sandbox image was updated, so every project's sandbox starts fresh. Packages installed there before are gone.";
+#[cfg(windows)]
+const FRESH_PROJECT: &str = "This project's sandbox had to start fresh: its settings changed, as when the project became a git repository, or its container was gone. Packages installed there before are gone.";
 
 /// The project's VM, already booting, or the reason commands run on this computer instead.
 pub fn open(
