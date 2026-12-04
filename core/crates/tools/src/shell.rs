@@ -399,7 +399,7 @@ where
         .map(Path::to_path_buf)
         .unwrap_or(request.cwd);
     // The model's commands, root ones too, run in the project; only the host picks a folder outside it.
-    if cwd.is_absolute() {
+    if cwd.has_root() {
         return Err(ShellError::Vm(SandboxError::Cwd(cwd).to_string()));
     }
     let limit = timeout_for(request.timeout_ms);
