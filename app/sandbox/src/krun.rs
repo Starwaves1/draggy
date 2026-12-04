@@ -94,7 +94,14 @@ pub fn lock_disk(path: &Path, read_only: bool) -> Result<File, Failure> {
             file.try_lock()
         };
         let wait = match locked {
-            Ok(()) => return Ok(file),
+            Ok(()) if still_named(&file, path) => return Ok(file),
+            Ok(()) => {
+                return Err(format!(
+                    "{} was deleted or replaced as the VM started",
+                    path.display()
+                )
+                .into())
+            }
             Err(TryLockError::WouldBlock) => match holder(&file) {
                 Holder::Alive => Duration::ZERO,
                 // A VM whose boot was abandoned is killed, and its lock goes once it has exited.
@@ -109,6 +116,15 @@ pub fn lock_disk(path: &Path, read_only: bool) -> Result<File, Failure> {
             return Err(Failure::InUse);
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether `path` still names `file`: another process may have deleted or replaced it between the open and the lock.
+fn still_named(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(held), Ok(named)) => held.dev() == named.dev() && held.ino() == named.ino(),
+        _ => false,
     }
 }
 
@@ -506,6 +522,21 @@ mod tests {
         }
         let mut child = child;
         child.wait().expect("reaps");
+    }
+
+    #[test]
+    fn a_disk_deleted_or_replaced_before_its_lock_is_not_used() {
+        let dir = std::env::temp_dir().join(format!("draggy-renamed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let disk = dir.join("layer.ext4");
+        std::fs::write(&disk, "").expect("writes");
+        let opened = File::open(&disk).expect("opens");
+        assert!(still_named(&opened, &disk));
+        std::fs::remove_file(&disk).expect("deleted by another process");
+        assert!(!still_named(&opened, &disk));
+        std::fs::write(&disk, "").expect("a new layer at the same path");
+        assert!(!still_named(&opened, &disk));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
