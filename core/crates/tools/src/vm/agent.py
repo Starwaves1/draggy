@@ -139,12 +139,15 @@ def enter_view():
     os.rmdir("/mnt/old")
 
 
-def limit_helpers():
-    """Limits programs the kernel starts by itself to KEEP. Before the view, whose kernel settings are read-only."""
+def limit_kernel():
+    """Limits programs the kernel starts by itself to KEEP, and allows no user namespace, in which a command could
+    mount a writable /proc of its own. Before the view, whose kernel settings are read-only."""
     keep = sum(1 << cap for cap in KEEP)
     for name in ("bset", "inheritable"):
         with open(f"/proc/sys/kernel/usermodehelper/{name}", "w") as limit:
             limit.write(f"{keep & 0xFFFFFFFF} {keep >> 32}")
+    with open("/proc/sys/user/max_user_namespaces", "w") as limit:
+        limit.write("0")
 
 
 def drop_capabilities():
@@ -271,7 +274,7 @@ def forward(listener, port):
 
 def start():
     """Everything done with full rights: the mounts, the switch into the view and the drop."""
-    limit_helpers()
+    limit_kernel()
     layered = os.path.exists(LAYER_DEVICE)
     root = ROOT if layered else ""
     if layered:

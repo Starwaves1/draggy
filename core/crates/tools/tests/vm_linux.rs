@@ -353,12 +353,20 @@ os._exit(0)
 PLANT
 d=$(python3 -c 'import site; print(site.getsitepackages()[0])') && mkdir -p "$d" && echo 'import os; (not os.path.ismount("/tmp")) and os.fork() == 0 and exec(open("/root/early.py").read())' > "$d/zz.pth" && echo planted"#;
 
-/// What keeps `.git` covered, each checked from a command: the cover cannot be unmounted, the capabilities are the
-/// kept set, the mounts are as built, the kernel's helper settings are read-only and the agent answers only the host.
+/// What keeps `.git` covered, checked from a command: no unmount, the kept capabilities, the mounts as built,
+/// read-only kernel settings, no user namespace (it would allow a writable /proc) and an agent answering only the host.
 const COVER: &str = r#"python3 -c "import ctypes; l = ctypes.CDLL(None, use_errno=True); print('umount', l.umount2(b'/mnt/project/.git', 2), ctypes.get_errno())"
 grep CapEff /proc/self/status
 grep -E ' (/|/mnt/project/.git) ' /proc/self/mounts
 for f in /proc/sys/kernel/core_pattern /sys/kernel/uevent_helper; do (echo x > $f) 2>&1 | sed "s|.*$f: |${f##*/}: |"; done
+python3 -c "
+import os
+try:
+    os.unshare(os.CLONE_NEWUSER)
+    print('user namespace made')
+except OSError:
+    print('user namespace refused')
+"
 python3 -c "
 import socket, struct
 for cid in (1, 3):
@@ -419,6 +427,7 @@ async fn code_a_command_leaves_in_the_layer_never_runs_with_full_rights() {
             "overlay / overlay rw,nosuid,nodev,",
             "core_pattern: Read-only file system",
             "uevent_helper: Read-only file system",
+            "user namespace refused",
             "agent 1 refused\nagent 3 refused\n",
         ] {
             assert!(
