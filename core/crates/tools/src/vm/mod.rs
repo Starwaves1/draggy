@@ -63,7 +63,8 @@ pub const PROXY_ENV: [(&str, &str); 7] = [
     ("NODE_USE_ENV_PROXY", "1"),
 ];
 
-/// One command: run with `/bin/sh -c` in `cwd`, a folder relative to the project.
+/// One command: run with `/bin/sh -c` in `cwd`, a folder relative to the project, or for a root run any absolute
+/// guest folder the host chose.
 #[derive(Clone, Debug, Default)]
 pub struct ExecRequest {
     pub command: String,
@@ -172,9 +173,12 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
                 let name = name
                     .to_str()
                     .ok_or_else(|| SandboxError::Cwd(request.cwd.clone()))?;
-                cwd.push('/');
+                if !cwd.ends_with('/') {
+                    cwd.push('/');
+                }
                 cwd.push_str(name);
             }
+            Component::RootDir if request.root => cwd = "/".into(),
             Component::CurDir => {}
             _ => return Err(SandboxError::Cwd(request.cwd.clone())),
         }
@@ -575,6 +579,22 @@ mod tests {
             guest_request(&request("true", "")).expect("root").cwd,
             GUEST_PROJECT
         );
+        for (cwd, guest) in [
+            ("/", "/"),
+            ("/usr/src", "/usr/src"),
+            ("src", "/mnt/project/src"),
+        ] {
+            let request = ExecRequest {
+                root: true,
+                ..request("true", cwd)
+            };
+            assert_eq!(guest_request(&request).expect("root").cwd, guest);
+        }
+        let root_up = ExecRequest {
+            root: true,
+            ..request("true", "/usr/..")
+        };
+        assert!(guest_request(&root_up).is_err());
     }
 
     #[test]

@@ -38,10 +38,18 @@ USER_ENV = dict(ROOT_ENV, PATH=f"{HOME}/.local/bin:{SHIMS}:{SYSTEM_PATH}", HOME=
 SHIM = """#!/bin/sh
 if [ "$(id -u)" = 0 ]; then
   [ "${0##*/}" = su ] && exec /usr/bin/su "$@"
-  while [ $# -gt 0 ]; do case $1 in -E|-H|-n|-S|--preserve-env) shift ;; --) shift; break ;; -*) echo "sudo: $1 is not supported here; run the command without sudo" >&2; exit 1 ;; *) break ;; esac; done
-  exec "$@"
+  user=
+  while [ $# -gt 0 ]; do case $1 in
+    -u) user=$2; shift 2 ;;
+    -E|-H|-n|-S|--preserve-env) shift ;;
+    --) shift; break ;;
+    -*) echo "sudo: $1 is not supported here; run the command without sudo" >&2; exit 1 ;;
+    *) break ;;
+  esac; done
+  [ -n "$user" ] && exec setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups env "$@"
+  exec env "$@"
 fi
-echo "${0##*/}: commands here run as an ordinary user. To run this as root, run it again with as_root set; the user allows root once per chat." >&2
+echo "${0##*/}: commands here run as an ordinary user, and ${0##*/} cannot give root. A root command needs the user's permission." >&2
 exit 1
 """
 libc = ctypes.CDLL(None, use_errno=True)
@@ -56,9 +64,8 @@ SHARE = MS_NOSUID | MS_NODEV
 # Kernel settings a command has no need to change, read-only in the view as container runtimes make them. Writable,
 # they would let a command set what the kernel starts by itself, outside the view, where the disks are.
 READ_ONLY_PROC = ("sys", "sysrq-trigger", "irq", "bus", "fs")
-# No user namespace, in which a command could mount a writable /proc of its own; no unprivileged BPF; kernel addresses
-# hidden. Kernel attack surface no command needs. The fs ones, as distributions set them, stop root from writing through
-# a link or file an ordinary command left in /tmp.
+# No user namespace, unprivileged BPF or kernel addresses: attack surface no command needs. The fs ones, as
+# distributions set them, stop root from writing through a link or file an ordinary command left in /tmp.
 LIMITS = {"user/max_user_namespaces": "0", "kernel/unprivileged_bpf_disabled": "1", "kernel/kptr_restrict": "1",
           "fs/protected_symlinks": "1", "fs/protected_hardlinks": "1", "fs/protected_fifos": "2",
           "fs/protected_regular": "2"}
@@ -157,7 +164,7 @@ def build_view():
     mount("cgroup2", ROOT + "/sys/fs/cgroup", "cgroup2", None, view_only)
     devices()
     # Fresh, so the project's mount points are not the layer's either.
-    mount("tmpfs", ROOT + "/mnt", "tmpfs", None, MS_NOSUID | MS_NODEV)
+    mount("tmpfs", ROOT + "/mnt", "tmpfs", "mode=755", MS_NOSUID | MS_NODEV)
 
 
 def enter_view():
@@ -229,6 +236,10 @@ def make_user(uid, gid):
             os.close(fd)
     try:
         os.mkdir(HOME, 0o700)
+    except OSError:
+        pass
+    # Every boot, as the host's uid may change; a link left there gets the owner, not what it points to.
+    try:
         os.chown(HOME, uid, gid, follow_symlinks=False)
     except OSError:
         pass
@@ -253,20 +264,40 @@ def start_helper():
             os._exit(1)
         if body is None or len(fds) != 4:
             os._exit(0)
-        if os.fork() == 0:
-            run_root(json.loads(body), *fds)
+        # recv_fds ignores MSG_CMSG_CLOEXEC, and a root command must not get the status or cancel pipe.
+        for fd in fds:
+            os.set_inheritable(fd, False)
+        try:
+            if os.fork() == 0:
+                run_root(body, *fds)
+        except OSError as error:
+            failed(error, *fds[1:3])
         for fd in fds:
             os.close(fd)
 
 
-def run_root(request, out, err, status, cancel):
+def failed(error, err, status):
+    os.write(err, f"sandbox: {error}\n".encode())
+    os.write(status, b"127")
+
+
+def run_root(body, out, err, status, cancel):
     """One root run. It gets a PID namespace of its own, whose first process starts the command, reports its exit and
-    then exits, and the kernel kills whatever else the run left: no root process outlives it."""
+    then exits, and the kernel kills whatever else the run left: no root process outlives it. Its own /proc, in a
+    mount namespace of its own, shows that namespace's processes."""
     try:
-        check(libc.unshare(CLONE_NEWPID), "unshare")
+        request = json.loads(body)
+        check(libc.unshare(CLONE_NEWPID | CLONE_NEWNS), "unshare")
         if os.fork():
             os._exit(0)
         signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        mount("none", "/", None, flags=MS_REC | MS_PRIVATE)
+        # Read-only where the view's /proc is, which macOS's boot without a layer leaves as it is.
+        locked = [name for name in READ_ONLY_PROC if os.path.exists(f"/proc/{name}")
+                  and os.statvfs(f"/proc/{name}").f_flag & os.ST_RDONLY]
+        mount("proc", "/proc", "proc", None, SHARE)
+        for name in locked:
+            read_only(f"/proc/{name}")
         drop_capabilities()
         for name in ("SIGPIPE", "SIGXFSZ"):
             signal.signal(getattr(signal, name), signal.SIG_DFL)
@@ -282,11 +313,20 @@ def run_root(request, out, err, status, cancel):
             except BaseException as error:
                 os.write(err, f"sandbox: {error}\n".encode())
             os._exit(127)
-        exited = os.pidfd_open(command)
-        if exited in select.select([exited, cancel], [], [])[0]:
-            os.write(status, str(os.waitstatus_to_exitcode(os.waitpid(command, 0)[1])).encode())
+        exited, code = os.pidfd_open(command), None
+        # Orphans of the run come to this process, which reaps them while it waits.
+        while code is None:
+            ready = select.select([exited, cancel], [], [], 1)[0]
+            try:
+                while (pid := os.waitpid(-1, os.WNOHANG))[0]:
+                    code = os.waitstatus_to_exitcode(pid[1]) if pid[0] == command else code
+            except ChildProcessError:
+                pass
+            if cancel in ready and code is None:
+                os._exit(0)
+        os.write(status, str(code).encode())
     except BaseException as error:
-        os.write(err, f"sandbox: {error}\n".encode())
+        failed(error, err, status)
     os._exit(0)
 
 

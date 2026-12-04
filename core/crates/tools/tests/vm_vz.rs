@@ -78,10 +78,20 @@ async fn boot(project: &Path, network: bool) -> Option<(VzSandbox, TempDir)> {
 }
 
 async fn run<S: Sandbox>(vm: &S, command: &str, cwd: &str) -> ExecOutput {
+    run_as(vm, command, cwd, false).await
+}
+
+/// `run` as root, as after the user's grant.
+async fn run_root<S: Sandbox>(vm: &S, command: &str) -> ExecOutput {
+    run_as(vm, command, "", true).await
+}
+
+async fn run_as<S: Sandbox>(vm: &S, command: &str, cwd: &str, root: bool) -> ExecOutput {
     let request = ExecRequest {
         command: command.into(),
         cwd: cwd.into(),
         env: vec![("GREETING".into(), "hi".into())],
+        root,
         ..ExecRequest::default()
     };
     vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
@@ -1199,28 +1209,31 @@ async fn guest_root_cannot_unmount_or_get_under_the_git_folder() {
         return;
     };
     let unmount = syscall_script("l.umount2(b'/mnt/project/.git', 2)");
-    let output = run(&vm, &unmount, "").await;
+    let output = run_root(&vm, &unmount).await;
     assert_eq!(
         output.stdout.head, "Operation not permitted\n",
         "{output:?}"
     );
-    // In a new user namespace the copied mounts are locked to their parents.
-    let output = run(&vm, &format!("unshare -Urm {unmount}"), "").await;
-    assert_eq!(output.stdout.head, "Invalid argument\n", "{output:?}");
+    // User namespaces are off, so none can be made to unmount from.
+    let output = run_root(&vm, &format!("unshare -Urm {unmount}")).await;
+    assert!(
+        output.stderr.head.contains("No space left on device"),
+        "{output:?}"
+    );
     // A file handle opens a file without a path walk, so it would pass beneath the mount.
     let handle = "l.open_by_handle_at(os.open('.', 0), struct.pack('Ii', 8, 1) + bytes(8), 0)";
-    let output = run(&vm, &syscall_script(handle), "").await;
+    let output = run_root(&vm, &syscall_script(handle)).await;
     assert_eq!(
         output.stdout.head, "Operation not permitted\n",
         "{output:?}"
     );
     // Root may set core_pattern or uevent_helper, so programs the kernel starts must get no more than it has.
-    let output = run(&vm, "cat /proc/sys/kernel/usermodehelper/bset", "").await;
-    let own = run(&vm, "grep CapBnd /proc/self/status", "").await;
+    let output = run_root(&vm, "cat /proc/sys/kernel/usermodehelper/bset").await;
+    let own = run_root(&vm, "grep CapBnd /proc/self/status").await;
     assert_eq!(output.stdout.head, "2684618235\t0\n", "{output:?}");
     assert_eq!(own.stdout.head, "CapBnd:\t00000000a00405fb\n", "{own:?}");
     let raw = "python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)'";
-    let output = run(&vm, raw, "").await;
+    let output = run_root(&vm, raw).await;
     assert!(
         output.stderr.head.contains("Operation not permitted"),
         "{output:?}"
@@ -1256,7 +1269,7 @@ async fn guest_root_keeps_its_file_powers() {
     };
     let command = "mkdir /tmp/theirs && chown 1000:1000 /tmp/theirs && chmod 700 /tmp/theirs \
                    && echo x > /tmp/theirs/f && setpriv --reuid=1000 --regid=1000 --clear-groups id -u";
-    let output = run(&vm, command, "").await;
+    let output = run_root(&vm, command).await;
     assert_eq!(code(&output), Some(0), "{output:?}");
     assert_eq!(output.stdout.head, "1000\n");
     vm.stop().await;
@@ -1620,6 +1633,7 @@ async fn a_guest_kernel_panic_ends_the_vm_and_its_runs() {
     ];
     let request = ExecRequest {
         command: "echo c > /proc/sysrq-trigger".into(),
+        root: true,
         ..ExecRequest::default()
     };
     let panicked = tokio::time::timeout(

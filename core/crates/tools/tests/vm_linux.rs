@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use draggy_tools::shell::{CommandOutput, CommandRequest, run_in_vm};
-use draggy_tools::spawn::CancelToken;
+use draggy_tools::spawn::{CancelToken, CaptureLimits};
+use draggy_tools::vm::ExecRequest;
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use draggy_tools::vm::linux::{LinuxPool, Setup, Status};
 
@@ -488,6 +489,8 @@ async fn commands_run_as_the_user_and_as_root_only_when_asked() {
         false,
         "id -u; id -un; echo $HOME; echo w > u.txt && echo project-ok; touch ~/h && echo home-ok
 grep -E 'CapEff|NoNewPrivs' /proc/self/status; grep ' /mnt/project ' /proc/self/mounts
+awk '$2 == \"/\" {print $1, $4}' /proc/self/mounts; stat -c 'mnt %a' /mnt
+setsid sleep 301 > /dev/null 2>&1 < /dev/null & nohup sleep 302 > /dev/null 2>&1 < /dev/null &
 apt-get install -y jq 2>&1 | tail -1; sudo apt-get install -y jq",
     )
     .await;
@@ -496,10 +499,16 @@ apt-get install -y jq 2>&1 | tail -1; sudo apt-get install -y jq",
         "CapEff:\t0000000000000000".into(),
         "NoNewPrivs:\t1".into(),
         "virtiofs rw,nosuid,nodev,".into(),
+        "overlay rw,nosuid,nodev,".into(),
+        "mnt 755\n".into(),
         "are you root?".into(),
-        "sudo: commands here run as an ordinary user. To run this as root, run it again with as_root set".into(),
+        "sudo: commands here run as an ordinary user, and sudo cannot give root.".into(),
     ] {
-        assert!(user.output.contains(&expected), "{expected:?} in {}", user.output);
+        assert!(
+            user.output.contains(&expected),
+            "{expected:?} in {}",
+            user.output
+        );
     }
     assert!(!user.success, "sudo refuses");
     let made = std::fs::metadata(root.join("u.txt")).expect("written through");
@@ -510,20 +519,38 @@ apt-get install -y jq 2>&1 | tail -1; sudo apt-get install -y jq",
         &pool,
         &root,
         "id -u; sudo id -u; grep CapEff /proc/self/status
+python3 -c 'import os; print(\"fds\", sorted(map(int, os.listdir(\"/proc/self/fd\"))))'
+echo \"pid $$ $(cat /proc/$$/comm)\"; sudo FOO=1 sh -c 'echo foo $FOO'; sudo -E -u draggy id -u
+for i in $(seq 20); do (sleep 0.1 &); done; sleep 2.5
+echo zombies $(grep -l '^State:.Z' /proc/[0-9]*/status 2>/dev/null | wc -l)
+setsid sleep 303 > /dev/null 2>&1 < /dev/null & nohup sleep 304 > /dev/null 2>&1 < /dev/null &
+chown 0:0 /home/draggy
 printf '#!/bin/sh\\necho made by root\\n' > /usr/local/bin/hello && chmod 755 /usr/local/bin/hello && sync",
     )
     .await;
     assert!(granted.success, "{}", granted.output);
-    assert!(
-        granted.output.contains("0\n0\nCapEff:\t00000000a00405fb"),
-        "{}",
-        granted.output
+    let expected = format!(
+        "0\n0\nCapEff:\t00000000a00405fb\nfds [0, 1, 2, 3]\npid 2 bash\nfoo 1\n{uid}\nzombies 0\n"
     );
-    let used = run(&pool, &root, false, "hello; id -u").await;
-    assert_eq!(used.output, format!("made by root\n{uid}\n"));
+    assert_eq!(granted.output, expected);
+    let used = run(
+        &pool,
+        &root,
+        false,
+        "hello; id -u; for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' 2>/dev/null < $f; echo; done | grep '^sleep 30'",
+    )
+    .await;
+    assert_eq!(
+        used.output,
+        format!("made by root\n{uid}\nsleep 301 \n"),
+        "of the servers, only the ordinary one with setsid is left"
+    );
     pool.stop_all().await;
-    let kept = run(&pool, &root, false, "hello").await;
-    assert_eq!(kept.output, "made by root\n", "kept for the next VM");
+    let kept = run(&pool, &root, false, "hello; touch ~/h && echo home-ok").await;
+    assert_eq!(
+        kept.output, "made by root\nhome-ok\n",
+        "kept for the next VM"
+    );
 
     let request = CommandRequest {
         root: true,
@@ -644,7 +671,7 @@ async fn an_ordinary_command_cannot_become_root() {
         ),
         "daemon gone".into(),
         "real su: []".into(),
-        "su: commands here run as an ordinary user.".into(),
+        "su: commands here run as an ordinary user, and su cannot give root.".into(),
         "vsock 1 refused\nvsock 3 refused\n".into(),
         "uid 0 processes True reached 0".into(),
     ];
@@ -661,26 +688,88 @@ async fn an_ordinary_command_cannot_become_root() {
         pool.stop_all().await;
     }
 
-    // A link an ordinary command leaves in /tmp is not followed by a root write.
-    let link = run(
+    // Links, fifos and files an ordinary command leaves in /tmp are not written through by root, and a hard link to a
+    // root file is refused.
+    let plant = run(
         &pool,
         &root,
         false,
-        "ln -s /etc/issue /tmp/link && echo linked",
+        "ln -s /etc/issue /tmp/link && mkfifo /tmp/fifo && echo user > /tmp/file && echo planted
+ln /etc/issue ~/hard 2>&1 | grep -o 'Operation not permitted'",
     )
     .await;
-    assert_eq!(link.output, "linked\n");
+    assert_eq!(plant.output, "planted\nOperation not permitted\n");
     let through = run_root(
         &pool,
         &root,
-        "echo planted > /tmp/link; grep -c planted /etc/issue",
+        "echo root > /tmp/link; grep -c root /etc/issue; timeout 2 sh -c 'echo root > /tmp/fifo'; echo fifo $?
+echo root >> /tmp/file; cat /tmp/file",
     )
     .await;
-    assert!(
-        through.output.contains("Permission denied") && through.output.ends_with("0\n"),
+    assert_eq!(
+        through.output.matches("Permission denied").count(),
+        3,
         "{}",
         through.output
     );
+    let lines: Vec<&str> = through.output.lines().collect();
+    for line in ["0", "fifo 2", "user"] {
+        assert!(lines.contains(&line), "{line} in {}", through.output);
+    }
+    assert!(!lines.contains(&"root"), "{}", through.output);
+
+    // A root run sees only its own processes, and reaches none it did not start.
+    let reach = run_root(
+        &pool,
+        &root,
+        r#"python3 -c "
+import os
+pids = [int(pid) for pid in os.listdir('/proc') if pid.isdigit()]
+reached = 0
+for pid in pids:
+    try:
+        if os.getsid(pid) != os.getsid(0):
+            os.readlink(f'/proc/{pid}/root')
+            reached += 1
+    except OSError:
+        pass
+print('first', min(pids), 'reached', reached)
+""#,
+    )
+    .await;
+    assert_eq!(reach.output, "first 1 reached 0\n");
+
+    // A root run the host starts outside the project does not follow a link an ordinary command planted there.
+    let planted = run(
+        &pool,
+        &root,
+        false,
+        "ln -s /etc/planted out.log && echo planted",
+    )
+    .await;
+    assert_eq!(planted.output, "planted\n");
+    let request = ExecRequest {
+        command: "echo installed > out.log; pwd; ls /etc/planted 2>&1 | grep -c 'No such'; echo \"[$NPM_CONFIG_PREFIX]\"".into(),
+        cwd: "/".into(),
+        root: true,
+        ..ExecRequest::default()
+    };
+    let install = pool
+        .exec(
+            &root,
+            false,
+            &request,
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("runs");
+    assert_eq!(
+        install.exit.and_then(|exit| exit.code),
+        Some(0),
+        "{install:?}"
+    );
+    assert_eq!(install.stdout.head, "/\n1\n[]\n");
     pool.stop_all().await;
     setup.reset(&pool, &root).await.expect("resets");
 }

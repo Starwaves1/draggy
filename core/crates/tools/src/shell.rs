@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Captured, SpawnError, SpawnOptions};
 use crate::vm::pool::Pool;
-use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox};
+use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox, SandboxError};
 
 const DEFAULT_TIMEOUT_MS: f64 = 120_000.0;
 const MIN_TIMEOUT_MS: f64 = 1_000.0;
@@ -398,6 +398,10 @@ where
         .strip_prefix(project)
         .map(Path::to_path_buf)
         .unwrap_or(request.cwd);
+    // The model's commands, root ones too, run in the project; only the host picks a folder outside it.
+    if cwd.is_absolute() {
+        return Err(ShellError::Vm(SandboxError::Cwd(cwd).to_string()));
+    }
     let limit = timeout_for(request.timeout_ms);
     tracing::info!(target: "tools.shell", shell, network, timeout_ms = %limit.as_millis(), "vm command starting");
     let started = std::time::Instant::now();
@@ -933,6 +937,10 @@ mod vm_tests {
         let (pool, seen) = pool();
         let outside = run_in_vm(&pool, Path::new("/p"), false, request("ls", "/etc"), None).await;
         assert!(matches!(outside, Err(ShellError::Vm(_))), "{outside:?}");
+        let mut root = request("ls", "/etc");
+        root.root = true;
+        let root = run_in_vm(&pool, Path::new("/p"), false, root, None).await;
+        assert!(matches!(root, Err(ShellError::Vm(_))), "{root:?}");
         let mut pwsh = request("ls", "/p");
         pwsh.shell = Some("pwsh".into());
         let pwsh = run_in_vm(&pool, Path::new("/p"), false, pwsh, None).await;
