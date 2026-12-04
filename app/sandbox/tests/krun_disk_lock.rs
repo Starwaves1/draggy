@@ -49,7 +49,9 @@ fn a_second_launcher_on_a_held_disk_exits_in_use() {
     );
     assert!(String::from_utf8_lossy(&refused.stderr).contains("another VM has the root disk open"));
 
-    drop(held);
+    // Unlocked, not only closed: a child the other test forks meanwhile holds a copy of the descriptor until it
+    // runs its program, and the holder named in /proc/locks is this live process.
+    held.unlock().expect("unlocks");
     let free = launch(&dir, &disk);
     assert_eq!(free.status.code(), Some(65), "{free:?}");
     assert!(
@@ -71,8 +73,11 @@ fn a_killed_holder_does_not_refuse_the_next_launcher() {
             "-o".as_ref(),
             disk.as_os_str(),
             "sleep".as_ref(),
-            "60".as_ref(),
+            "10".as_ref(),
         ])
+        // The `sleep` outlives the kill; without its own output it does not hold the test's pipes open.
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .expect("flock");
     let probe = File::open(&disk).expect("opens");

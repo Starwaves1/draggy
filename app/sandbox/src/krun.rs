@@ -150,17 +150,31 @@ fn holder(file: &File) -> Holder {
     found
 }
 
-/// Whether process `pid` is exiting or gone: a zombie, or flagged `PF_EXITING` in `/proc/<pid>/stat`.
+/// Whether process `pid` is killed, exiting or gone: SIGKILL pending, a zombie, or `PF_EXITING`. Read in that
+/// order, so a kill that is delivered between the two reads is still seen.
 fn exiting(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+    let (Ok(status), Ok(stat)) = (
+        std::fs::read_to_string(format!("/proc/{pid}/status")),
+        std::fs::read_to_string(format!("/proc/{pid}/stat")),
+    ) else {
         return true;
     };
+    let killed = status
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("SigPnd:")
+                .or_else(|| line.strip_prefix("ShdPnd:"))
+        })
+        .filter_map(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .any(|mask| mask & (1 << 8) != 0);
     // The command name may hold spaces and parentheses, so the fields start after the last ')'.
     let fields: Vec<&str> = stat
         .rsplit_once(')')
         .map_or(Vec::new(), |(_, rest)| rest.split_whitespace().collect());
     let flags = fields.get(6).and_then(|flags| flags.parse::<u64>().ok());
-    matches!(fields.first(), Some(&"Z" | &"X")) || flags.is_some_and(|flags| flags & 0x4 != 0)
+    killed
+        || matches!(fields.first(), Some(&"Z" | &"X"))
+        || flags.is_some_and(|flags| flags & 0x4 != 0)
 }
 
 fn last_dl_error() -> String {
@@ -472,7 +486,8 @@ mod tests {
         std::fs::write(&disk, "").expect("writes");
         let held = lock_disk(&disk, false).expect("locks");
         let other = File::open(&disk).expect("opens");
-        assert_eq!(holder(&other), Holder::Alive);
+        // /proc/locks can skip an entry while other locks change, as the launcher's retry allows for.
+        assert!((0..20).any(|_| holder(&other) == Holder::Alive));
         held.unlock().expect("unlocks");
         let _ = std::fs::remove_dir_all(&dir);
 
