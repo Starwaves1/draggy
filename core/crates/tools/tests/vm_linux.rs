@@ -544,7 +544,7 @@ printf '#!/bin/sh\\necho made by root\\n' > /usr/local/bin/hello && chmod 755 /u
         &pool,
         &root,
         false,
-        "for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f; echo; done | grep -c '^sleep 31'",
+        "for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' 2>/dev/null < $f; echo; done | grep -c '^sleep 31'",
     )
     .await;
     assert_eq!(
