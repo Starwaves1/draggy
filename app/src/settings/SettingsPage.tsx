@@ -7,6 +7,7 @@ import ModelsPage from "./ModelsPage";
 import ProvidersPage from "./ProvidersPage";
 import { DiagnosticsPage } from "./DiagnosticsPage";
 import { DataPage, ExtensionsPage, GeneralPage, UpdatesPage, WebSearchPage } from "./GeneralPages";
+import SandboxStorageSection from "./SandboxStorageSection";
 import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
 import HooksPage from "./HooksPage";
@@ -224,6 +225,12 @@ export default function SettingsPage(props: SettingsPageProps) {
               />
             )}
 
+            {tab === "storage" && (
+              <Page title={t("storagePage")}>
+                <SandboxStorageSection language={settings.language} t={t} />
+              </Page>
+            )}
+
             {tab === "diagnostics" && <DiagnosticsPage t={t} />}
 
             {tab === "api" && (
@@ -278,6 +285,7 @@ export default function SettingsPage(props: SettingsPageProps) {
                 onUpdate={onUpdate}
                 manager={manager}
                 chatModel={props.chatModel}
+                onOpenStorage={() => setTab("storage")}
                 t={t}
               />
             )}

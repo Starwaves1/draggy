@@ -15,6 +15,7 @@ mod mux;
 pub mod pool;
 pub mod proxy;
 pub mod setup;
+pub mod storage;
 #[cfg(target_os = "macos")]
 pub mod vz;
 #[cfg(any(windows, test))]

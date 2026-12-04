@@ -11,6 +11,7 @@ export type SettingsTab =
   | "web"
   | "usage"
   | "data"
+  | "storage"
   | "diagnostics"
   | "api"
   | "chat"
@@ -49,6 +50,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "searxngUrl", "braveApiKey", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },
       { id: "usage", label: "statistics", icon: "chart-bar" },
       { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
+      { id: "storage", label: "storagePage", icon: "hard-drives", keywords: ["sandboxStorage", "sandboxRetention", "sandboxBudget", "sandboxCleanUp", "sandboxBaseImages", "sandboxProjectDisks"] },
       { id: "diagnostics", label: "diagnostics", icon: "terminal-window", keywords: ["openLogFolder", "diagVerbose", "diagViewer", "diagExport"] },
       { id: "extensions", label: "extensions", icon: "puzzle-piece", keywords: ["toolSearchThreshold"] },
       { id: "api", label: "apiServer", icon: "plug" },

@@ -343,6 +343,86 @@ fn install_steps(
     ))
 }
 
+/// `draggy sandbox storage`: prints real-block disk usage for base images, project layers, and temp files.
+pub fn storage() -> u8 {
+    let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
+        Ok(root) => root.join("sandbox"),
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    let active = setup().ok().and_then(|s| s.active_image_file());
+    let report = draggy_tools::vm::storage::inspect(
+        &dir,
+        active.as_deref(),
+        draggy_tools::vm::storage::now_ms(),
+    );
+    match serde_json::to_string_pretty(&report) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
+}
+
+/// `draggy sandbox prune`: cleans up expired orphaned project layers, unused base images, and stale temp files.
+pub fn prune() -> u8 {
+    let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
+        Ok(root) => root.join("sandbox"),
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    let active = setup().ok().and_then(|s| s.active_image_file());
+    let policy = draggy_tools::vm::storage::load_policy(&dir);
+    let outcome = draggy_tools::vm::storage::sweep_expired(
+        &dir,
+        active.as_deref(),
+        &policy,
+        draggy_tools::vm::storage::now_ms(),
+    );
+    println!(
+        "Freed {} MB (temp files: {}, images: {}, project disks: {}).",
+        megabytes(outcome.freed_bytes),
+        outcome.removed_temp_files,
+        outcome.removed_images,
+        outcome.removed_project_disks
+    );
+    0
+}
+
+/// `draggy sandbox reset <key> [--delete]`: resets or deletes one project's kept sandbox layer.
+pub fn reset_disk(key: &str, delete: bool) -> u8 {
+    let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
+        Ok(root) => root.join("sandbox"),
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    let res = if delete {
+        draggy_tools::vm::storage::delete_project_disk(&dir, key)
+    } else {
+        draggy_tools::vm::storage::reset_project_disk(&dir, key)
+    };
+    match res {
+        Ok(freed) => {
+            println!("Freed {} MB.", megabytes(freed));
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
+}
+
 /// Runs `install_wsl`, the step behind Windows' administrator prompt, only once the user answered yes.
 fn ask_then(
     reason: Unavailable,

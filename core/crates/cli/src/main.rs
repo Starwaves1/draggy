@@ -24,7 +24,7 @@ use crate::stream::Format;
 
 const USAGE: &str = "Usage: draggy run [options] [prompt]
        draggy acp [options]
-       draggy sandbox [install [--tier <minimal|standard|full>] [--from <dir>]]
+       draggy sandbox [install [--tier <minimal|standard|full>] [--from <dir>] | storage | prune | reset <key> [--delete]]
 
 Runs the agent on one prompt in a project folder and prints the answer. Use `-` as the prompt to read it from stdin.
 
@@ -76,16 +76,27 @@ const DEFAULT_TIMEOUT_SECS: u64 = 600;
 const USAGE_EXIT: u8 = 2;
 
 #[derive(Debug, PartialEq)]
+enum SandboxAction {
+    Status,
+    Install {
+        from: Option<PathBuf>,
+        tier: Option<String>,
+    },
+    Storage,
+    Prune,
+    Reset {
+        key: String,
+        delete: bool,
+    },
+}
+
+#[derive(Debug, PartialEq)]
 enum Command {
     Help,
     Version,
     Run(Box<RunOptions>),
     Acp(Box<RunOptions>),
-    Sandbox {
-        install: bool,
-        from: Option<PathBuf>,
-        tier: Option<String>,
-    },
+    Sandbox(SandboxAction),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,44 +335,40 @@ fn parse_args(
 }
 
 fn sandbox_args(args: &[String]) -> Result<Command, String> {
-    if args.is_empty() {
-        return Ok(Command::Sandbox {
-            install: false,
-            from: None,
-            tier: None,
-        });
-    }
-    if args[0] != "install" {
-        return Err(
-            "Use `draggy sandbox` or `draggy sandbox install [--tier minimal|standard|full] [--from <dir>]`."
-                .to_owned(),
-        );
-    }
-    let mut from = None;
-    let mut tier = None;
-    let mut index = 1;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--from" => {
-                from = Some(PathBuf::from(value_of("--from", args, &mut index)?));
-            }
-            "--tier" => {
-                tier = Some(value_of("--tier", args, &mut index)?.to_owned());
-            }
-            _ => {
-                return Err(
-                    "Use `draggy sandbox` or `draggy sandbox install [--tier minimal|standard|full] [--from <dir>]`."
-                        .to_owned(),
-                );
-            }
+    const HELP: &str = "Use `draggy sandbox`, `draggy sandbox install [--tier minimal|standard|full] [--from <dir>]`, `draggy sandbox storage`, `draggy sandbox prune`, or `draggy sandbox reset <key> [--delete]`.";
+    match args.first().map(String::as_str) {
+        None => Ok(Command::Sandbox(SandboxAction::Status)),
+        Some("storage") if args.len() == 1 => Ok(Command::Sandbox(SandboxAction::Storage)),
+        Some("prune") if args.len() == 1 => Ok(Command::Sandbox(SandboxAction::Prune)),
+        Some("reset") => {
+            let key = args.get(1).ok_or_else(|| HELP.to_owned())?.to_owned();
+            let delete = match args.get(2).map(String::as_str) {
+                None => false,
+                Some("--delete") if args.len() == 3 => true,
+                _ => return Err(HELP.to_owned()),
+            };
+            Ok(Command::Sandbox(SandboxAction::Reset { key, delete }))
         }
-        index += 1;
+        Some("install") => {
+            let mut from = None;
+            let mut tier = None;
+            let mut index = 1;
+            while index < args.len() {
+                match args[index].as_str() {
+                    "--from" => {
+                        from = Some(PathBuf::from(value_of("--from", args, &mut index)?));
+                    }
+                    "--tier" => {
+                        tier = Some(value_of("--tier", args, &mut index)?.to_owned());
+                    }
+                    _ => return Err(HELP.to_owned()),
+                }
+                index += 1;
+            }
+            Ok(Command::Sandbox(SandboxAction::Install { from, tier }))
+        }
+        _ => Err(HELP.to_owned()),
     }
-    Ok(Command::Sandbox {
-        install: true,
-        from,
-        tier,
-    })
 }
 
 /// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
@@ -407,7 +414,7 @@ fn main() -> ExitCode {
         eprintln!("draggy: {message}");
         return ExitCode::FAILURE;
     }
-    if let Ok(Command::Run(_) | Command::Acp(_) | Command::Sandbox { .. }) = &command {
+    if let Ok(Command::Run(_) | Command::Acp(_) | Command::Sandbox(_)) = &command {
         start_log();
     }
     match command {
@@ -421,14 +428,14 @@ fn main() -> ExitCode {
         }
         Ok(Command::Run(options)) => ExitCode::from(run::run(&options)),
         Ok(Command::Acp(options)) => ExitCode::from(acp::serve(&options)),
-        Ok(Command::Sandbox {
-            install,
-            from,
-            tier,
-        }) => ExitCode::from(if install {
-            sandbox::install(from.as_deref(), tier.as_deref())
-        } else {
-            sandbox::status()
+        Ok(Command::Sandbox(action)) => ExitCode::from(match action {
+            SandboxAction::Status => sandbox::status(),
+            SandboxAction::Install { from, tier } => {
+                sandbox::install(from.as_deref(), tier.as_deref())
+            }
+            SandboxAction::Storage => sandbox::storage(),
+            SandboxAction::Prune => sandbox::prune(),
+            SandboxAction::Reset { key, delete } => sandbox::reset_disk(&key, delete),
         }),
         Err(message) => {
             eprintln!("draggy: {message}\n\n{}", usage());
@@ -466,27 +473,36 @@ mod tests {
     fn sandbox_takes_install_and_a_folder() {
         assert_eq!(
             parse(&["sandbox"]),
-            Ok(Command::Sandbox {
-                install: false,
-                from: None,
-                tier: None,
-            })
+            Ok(Command::Sandbox(SandboxAction::Status))
         );
         assert_eq!(
             parse(&["sandbox", "install", "--from", "dl"]),
-            Ok(Command::Sandbox {
-                install: true,
+            Ok(Command::Sandbox(SandboxAction::Install {
                 from: Some(PathBuf::from("dl")),
                 tier: None,
-            })
+            }))
         );
         assert_eq!(
             parse(&["sandbox", "install", "--tier", "standard"]),
-            Ok(Command::Sandbox {
-                install: true,
+            Ok(Command::Sandbox(SandboxAction::Install {
                 from: None,
                 tier: Some("standard".to_owned()),
-            })
+            }))
+        );
+        assert_eq!(
+            parse(&["sandbox", "storage"]),
+            Ok(Command::Sandbox(SandboxAction::Storage))
+        );
+        assert_eq!(
+            parse(&["sandbox", "prune"]),
+            Ok(Command::Sandbox(SandboxAction::Prune))
+        );
+        assert_eq!(
+            parse(&["sandbox", "reset", "proj-1", "--delete"]),
+            Ok(Command::Sandbox(SandboxAction::Reset {
+                key: "proj-1".to_owned(),
+                delete: true,
+            }))
         );
         assert!(parse(&["sandbox", "remove"]).is_err());
         assert!(options(&["run", "hi", "-m", "q", "--network"]).network);

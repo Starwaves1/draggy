@@ -25,6 +25,11 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:setTier" => sandbox_set_tier);
+    register!(registry, "sandbox:storage" => sandbox_storage);
+    register!(registry, "sandbox:storagePolicy" => sandbox_storage_policy);
+    register!(registry, "sandbox:prune" => sandbox_prune);
+    register!(registry, "sandbox:removeImage" => sandbox_remove_image);
+    register!(registry, "sandbox:resetDisk" => sandbox_reset_disk);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
 }
@@ -76,6 +81,45 @@ async fn sandbox_set_tier(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         return Ok(json!({ "success": false, "error": format!("Unknown sandbox tier: {raw}") }));
     };
     Ok(vm::set_tier(&data_dir(&app), tier))
+}
+
+async fn sandbox_storage(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::storage_report(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+    ))
+}
+
+async fn sandbox_storage_policy(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let policy: draggy_tools::vm::storage::StoragePolicy = args
+        .first()
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    Ok(vm::set_storage_policy(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        policy,
+    ))
+}
+
+async fn sandbox_prune(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::prune(&data_dir(&app), resource_dir(&app).as_deref()))
+}
+
+async fn sandbox_remove_image(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let file = text(args.first());
+    Ok(vm::remove_image(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        &file,
+    ))
+}
+
+async fn sandbox_reset_disk(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let key = text(args.first());
+    let remove = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+    Ok(vm::reset_disk(&data_dir(&app), resource_dir(&app).as_deref(), &key, remove).await)
 }
 
 /// Boots the VM for a chat that can run commands, so its first command does not wait for the boot.

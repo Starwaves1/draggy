@@ -35,10 +35,11 @@ interface CodePreferencesProps {
   onUpdate: (patch: Partial<AppSettings>) => void;
   manager: ModelManager;
   chatModel: string;
+  onOpenStorage?: () => void;
   t: Translate;
 }
 
-export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t }: CodePreferencesProps) {
+export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, onOpenStorage, t }: CodePreferencesProps) {
   const providerGroups = useProviderGroups();
   // Provider models only: a Draggy model other than the turn's own never runs a child, see subagentModel.
   const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
@@ -129,7 +130,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         </Row>
       </Group>
 
-      <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
+      <SandboxGroup settings={settings} onUpdate={onUpdate} onOpenStorage={onOpenStorage} t={t} />
 
       <Group title={t("defaultPermission")}>
         <Block>
@@ -168,8 +169,13 @@ interface ProjectsPageProps {
   t: Translate;
 }
 
-/** Linux and Windows: sandbox network proxy and preinstalled app tier. */
-export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
+/** Linux and Windows: sandbox network proxy, preinstalled app tier, and link to storage management. */
+export function SandboxGroup({
+  settings,
+  onUpdate,
+  onOpenStorage,
+  t,
+}: Pick<CodePreferencesProps, "settings" | "onUpdate" | "onOpenStorage" | "t">) {
   const { status, installing, failure } = useSandbox();
   const [pendingTier, setPendingTier] = useState<SandboxTier | null>(null);
   if (status.state === "loading" || status.state === "macos") return null;
@@ -219,6 +225,11 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
           }}
         />
       </Row>
+      {onOpenStorage && (
+        <Row label={t("sandboxStorage")}>
+          <Button onClick={onOpenStorage}>{t("sandboxManageStorage")}</Button>
+        </Row>
+      )}
       {pendingTier && pendingInfo && pendingInfo.downloadBytes !== null && (
         <ConfirmDialog
           title={t("sandboxSwitchTierTitle").replace("{tier}", tierName(pendingTier))}

@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SandboxGroup } from "../settings/CodePages";
+import SandboxStorageSection from "../settings/SandboxStorageSection";
+import SettingsPage from "../settings/SettingsPage";
+import { SETTINGS_GROUPS, searchSettings } from "../settings/pages";
 import Preferences from "../onboarding/steps/Preferences";
 import { refreshSandbox } from "../app/sandbox";
 import { SANDBOX_TIERS } from "../app/sandboxCatalog";
-import type { AppSettings, SandboxStatus, SandboxTierInfo } from "../types";
+import { defaultSettings } from "../app/settings";
+import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
+import type { AppSettings, SandboxStatus, SandboxStorageReport, SandboxTierInfo } from "../types";
 
 const t = (key: string) => key;
 
@@ -28,11 +33,86 @@ function makeStatus(extra?: Partial<SandboxStatus>): SandboxStatus {
   } as SandboxStatus;
 }
 
-async function stubSandbox(status: SandboxStatus) {
+function makeReport(overrides?: Partial<SandboxStorageReport>): SandboxStorageReport {
+  return {
+    hostFreeBytes: 40 * 1024 ** 3,
+    lowDiskWarn: false,
+    lowDiskBlock: false,
+    baseImages: [
+      {
+        file: "draggy-sandbox-trixie-20261130-amd64.ext4",
+        tier: "minimal",
+        diskBytes: 420 * 1024 ** 2,
+        logicalBytes: 8 * 1024 ** 3,
+        active: true,
+        removable: false,
+      },
+      {
+        file: "draggy-sandbox-standard-trixie-20261101-amd64.ext4",
+        tier: "standard",
+        diskBytes: 1_200 * 1024 ** 2,
+        logicalBytes: 8 * 1024 ** 3,
+        active: false,
+        removable: true,
+      },
+    ],
+    projectDisks: [
+      {
+        key: "proj-active",
+        projectPath: "/home/u/app",
+        diskBytes: 12 * 1024 ** 2,
+        logicalBytes: 8 * 1024 ** 3,
+        lastUsedMs: Date.now() - 2 * 86_400_000,
+        inactiveDays: 2,
+        missingProject: false,
+        expired: false,
+      },
+      {
+        key: "proj-gone",
+        projectPath: "/home/u/deleted",
+        diskBytes: 24 * 1024 ** 2,
+        logicalBytes: 8 * 1024 ** 3,
+        lastUsedMs: Date.now() - 40 * 86_400_000,
+        inactiveDays: 40,
+        missingProject: true,
+        expired: true,
+      },
+    ],
+    tempBytes: 12 * 1024 ** 2,
+    totalSandboxBytes: 1_668 * 1024 ** 2,
+    budgetBytes: 20 * 1_000_000_000,
+    overBudget: false,
+    reclaimableBytes: 1_236 * 1024 ** 2,
+    policy: {
+      retentionDays: 30,
+      budgetBytes: 20 * 1_000_000_000,
+    },
+    ...overrides,
+  };
+}
+
+async function stubSandbox(status: SandboxStatus, report: SandboxStorageReport = makeReport()) {
   const api = {
     status: vi.fn(async () => status),
     install: vi.fn(async () => ({ success: true, tier: "full" as const })),
     setTier: vi.fn(async () => ({ success: true })),
+    storage: vi.fn(async () => report),
+    storagePolicy: vi.fn(async (policy) => ({ success: true, report: { ...report, policy } })),
+    prune: vi.fn(async () => ({
+      success: true,
+      outcome: { freedBytes: report.reclaimableBytes, removedTempFiles: 1, removedImages: 1, removedProjectDisks: 1 },
+      report: { ...report, reclaimableBytes: 0, baseImages: [report.baseImages[0]], projectDisks: [report.projectDisks[0]] },
+    })),
+    removeImage: vi.fn(async () => ({
+      success: true,
+      freedBytes: 1_200 * 1024 ** 2,
+      report: { ...report, baseImages: [report.baseImages[0]] },
+    })),
+    resetDisk: vi.fn(async () => ({
+      success: true,
+      freedBytes: 12 * 1024 ** 2,
+      report,
+    })),
     prepare: vi.fn(async () => ({ success: true })),
     gitNotice: vi.fn(async () => null),
   };
@@ -52,10 +132,12 @@ describe("sandbox tiers in Setup and Settings", () => {
   it("asks confirmation before switching pinned tiers in Settings and passes the chosen tier", async () => {
     const api = await stubSandbox(makeStatus());
     const onUpdate = vi.fn();
+    const onOpenStorage = vi.fn();
     render(
       <SandboxGroup
         settings={{ language: "en", sandboxTier: "minimal" } as AppSettings}
         onUpdate={onUpdate}
+        onOpenStorage={onOpenStorage}
         t={t}
       />,
     );
@@ -71,6 +153,9 @@ describe("sandbox tiers in Setup and Settings", () => {
     });
     expect(onUpdate).toHaveBeenCalledWith({ sandboxTier: "full" });
     expect(api.install).toHaveBeenCalledWith({ tier: "full" });
+
+    fireEvent.click(screen.getByRole("button", { name: "sandboxManageStorage" }));
+    expect(onOpenStorage).toHaveBeenCalledTimes(1);
   });
 
   it("disables switching when only Minimal is published so unpinned tiers cannot be faked", async () => {
@@ -129,5 +214,105 @@ describe("sandbox tiers in Setup and Settings", () => {
     );
 
     expect(screen.getByRole("button", { name: "sandboxTier" }).textContent).toContain("sandboxTierStandard");
+  });
+});
+
+describe("sandbox disk management UI and limits", () => {
+  it("exposes a dedicated Storage page in Settings (R16)", () => {
+    const appGroup = SETTINGS_GROUPS.find((group) => group.id === "app");
+    expect(appGroup?.pages.some((page) => page.id === "storage" && page.label === "storagePage")).toBe(true);
+    const hits = searchSettings("sandboxStorage", t);
+    expect(hits.map((hit) => hit.page.id)).toContain("storage");
+    expect(hits.map((hit) => hit.page.id)).not.toContain("data");
+  });
+
+  it("renders storage stats, updates retention limits, and prunes expired items", async () => {
+    const api = await stubSandbox(makeStatus(), makeReport({ overBudget: true, lowDiskWarn: true }));
+    render(<SandboxStorageSection language="en" t={t} />);
+
+    await screen.findByText("sandboxStorage");
+    expect(screen.getByText("sandboxDiskLow")).toBeTruthy();
+    expect(screen.getByText("sandboxOverBudget")).toBeTruthy();
+    expect(screen.getByText("/home/u/app")).toBeTruthy();
+    expect(screen.getByText("/home/u/deleted")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "sandboxCleanUpNow" }));
+    });
+    expect(api.prune).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "sandboxRetention" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("option", { name: "keepForever" }));
+    });
+    expect(api.storagePolicy).toHaveBeenCalledWith({
+      retentionDays: null,
+      budgetBytes: 20 * 1_000_000_000,
+    });
+  });
+
+  it("navigates from Settings -> Code -> Manage storage directly to the Storage page", async () => {
+    const sandboxApi = await stubSandbox(makeStatus(), makeReport());
+    vi.unstubAllGlobals();
+    installFakeDraggyApi();
+    try {
+      (window.draggy as unknown as Record<string, unknown>).sandbox = sandboxApi;
+      await act(async () => {
+        await refreshSandbox();
+      });
+      const onTabChange = vi.fn();
+      render(
+        <SettingsPage
+          settings={{ ...defaultSettings, language: "en", sandboxTier: "minimal" }}
+          chatModel=""
+          request={{ tab: "code", id: 1 }}
+          onUpdate={vi.fn()}
+          onSelectChatModel={vi.fn()}
+          projects={[]}
+          activeProjectId={null}
+          onAddProject={vi.fn(async () => null)}
+          onRenameProject={vi.fn()}
+          onSetPermissionMode={vi.fn()}
+          onRevokeGrant={vi.fn()}
+          onRemoveProject={vi.fn()}
+          onEditProjectMemory={vi.fn()}
+          onClearChats={vi.fn()}
+          onClearSessions={vi.fn()}
+          onTabChange={onTabChange}
+        />,
+      );
+
+      const manageBtn = await screen.findByRole("button", { name: "Manage storage" });
+      fireEvent.click(manageBtn);
+
+      await waitFor(() => expect(onTabChange).toHaveBeenCalledWith("storage"));
+      expect(await screen.findByRole("heading", { name: "Storage" })).toBeTruthy();
+    } finally {
+      clearFakeDraggyApi();
+    }
+  });
+
+  it("never renders Settings -> Storage blank on macOS, while loading, on IPC failure, or without storage IPC", async () => {
+    await stubSandbox({ state: "macos" } as SandboxStatus);
+    render(<SandboxStorageSection language="en" t={t} />);
+    expect(screen.getByText("sandboxStorageUnavailable")).toBeTruthy();
+    cleanup();
+
+    const api = await stubSandbox(makeStatus());
+    api.storage.mockImplementation(() => new Promise(() => {}));
+    render(<SandboxStorageSection language="en" t={t} />);
+    expect(screen.getByText("loading")).toBeTruthy();
+    cleanup();
+
+    const failApi = await stubSandbox(makeStatus());
+    failApi.storage.mockRejectedValueOnce(new Error("storage failed"));
+    render(<SandboxStorageSection language="en" t={t} />);
+    expect(await screen.findByText("sandboxStorageUnavailable")).toBeTruthy();
+    cleanup();
+
+    await stubSandbox(makeStatus());
+    vi.stubGlobal("draggy", { sandbox: {} });
+    render(<SandboxStorageSection language="en" t={t} />);
+    expect(screen.getByText("sandboxStorageUnavailable")).toBeTruthy();
   });
 });

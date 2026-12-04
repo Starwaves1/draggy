@@ -21,6 +21,10 @@ mod host {
         Download, ImageKind, LOW_DISK_BLOCK_BYTES, LOW_DISK_WARN_BYTES, SandboxTier, Status,
         all_tiers, free_bytes, save_selected_tier,
     };
+    use draggy_tools::vm::storage::{
+        StoragePolicy, delete_project_disk, inspect as inspect_storage, load_policy, now_ms,
+        project_disk_path, remove_base_image, reset_project_disk, save_policy, sweep_expired,
+    };
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
     use serde_json::{Value, json};
@@ -152,6 +156,101 @@ mod host {
         }
         match save_selected_tier(&data_dir.join("sandbox"), tier) {
             Ok(()) => json!({ "success": true, "tier": tier }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub fn storage_report(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let active = setup.active_image_file();
+        let report = inspect_storage(&data_dir.join("sandbox"), active.as_deref(), now_ms());
+        serde_json::to_value(report).unwrap_or_else(|_| json!({}))
+    }
+
+    pub fn set_storage_policy(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        policy: StoragePolicy,
+    ) -> Value {
+        let sandbox_dir = data_dir.join("sandbox");
+        match save_policy(&sandbox_dir, policy) {
+            Ok(saved) => json!({
+                "success": true,
+                "policy": saved,
+                "report": storage_report(data_dir, resource_dir),
+            }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub fn prune(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let sandbox_dir = data_dir.join("sandbox");
+        let active = setup.active_image_file();
+        let policy = load_policy(&sandbox_dir);
+        let outcome = sweep_expired(&sandbox_dir, active.as_deref(), &policy, now_ms());
+        json!({
+            "success": true,
+            "outcome": outcome,
+            "report": storage_report(data_dir, resource_dir),
+        })
+    }
+
+    pub fn remove_image(data_dir: &Path, resource_dir: Option<&Path>, file: &str) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let active = setup.active_image_file();
+        match remove_base_image(&data_dir.join("sandbox"), file, active.as_deref()) {
+            Ok(freed) => json!({
+                "success": true,
+                "freedBytes": freed,
+                "report": storage_report(data_dir, resource_dir),
+            }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub async fn reset_disk(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        key: &str,
+        remove: bool,
+    ) -> Value {
+        let sandbox_dir = data_dir.join("sandbox");
+        let project = match project_disk_path(&sandbox_dir, key) {
+            Ok(path) => path,
+            Err(error) => return json!({ "success": false, "error": error }),
+        };
+        let pool = &vms(data_dir, resource_dir).pool;
+        let _turn = if let Some(ref project) = project {
+            match pool.stopped(project).await {
+                Ok(guard) => Some(guard),
+                Err(error) => return json!({ "success": false, "error": error.to_string() }),
+            }
+        } else {
+            None
+        };
+        let _canon_turn = if let Some(ref project) = project
+            && let Ok(canon) = std::fs::canonicalize(project)
+            && canon != *project
+        {
+            match pool.stopped(&canon).await {
+                Ok(guard) => Some(guard),
+                Err(error) => return json!({ "success": false, "error": error.to_string() }),
+            }
+        } else {
+            None
+        };
+        let res = if remove {
+            delete_project_disk(&sandbox_dir, key)
+        } else {
+            reset_project_disk(&sandbox_dir, key)
+        };
+        match res {
+            Ok(freed) => json!({
+                "success": true,
+                "freedBytes": freed,
+                "report": storage_report(data_dir, resource_dir),
+            }),
             Err(error) => json!({ "success": false, "error": error }),
         }
     }
@@ -431,6 +530,65 @@ pub fn set_tier(data_dir: &Path, tier: draggy_tools::vm::setup::SandboxTier) -> 
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (data_dir, tier);
+        json!({ "success": false })
+    }
+}
+
+pub fn storage_report(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::storage_report(data_dir, resource_dir);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, resource_dir);
+        json!({})
+    }
+}
+
+pub fn set_storage_policy(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    policy: draggy_tools::vm::storage::StoragePolicy,
+) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::set_storage_policy(data_dir, resource_dir, policy);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, resource_dir, policy);
+        json!({ "success": false })
+    }
+}
+
+pub fn prune(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::prune(data_dir, resource_dir);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, resource_dir);
+        json!({ "success": false })
+    }
+}
+
+pub fn remove_image(data_dir: &Path, resource_dir: Option<&Path>, file: &str) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::remove_image(data_dir, resource_dir, file);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, resource_dir, file);
+        json!({ "success": false })
+    }
+}
+
+pub async fn reset_disk(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    key: &str,
+    remove: bool,
+) -> Value {
+    #[cfg(any(target_os = "linux", windows))]
+    return host::reset_disk(data_dir, resource_dir, key, remove).await;
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (data_dir, resource_dir, key, remove);
         json!({ "success": false })
     }
 }

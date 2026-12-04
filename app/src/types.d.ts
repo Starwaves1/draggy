@@ -1528,6 +1528,52 @@ export interface SandboxTierInfo {
   pinned: boolean;
 }
 
+export interface SandboxStoredImage {
+  tier: SandboxTier;
+  file: string;
+  diskBytes: number;
+  logicalBytes: number;
+  active: boolean;
+  removable: boolean;
+}
+
+export interface SandboxProjectDisk {
+  key: string;
+  projectPath: string | null;
+  diskBytes: number;
+  logicalBytes: number;
+  lastUsedMs: number;
+  inactiveDays: number;
+  missingProject: boolean;
+  expired: boolean;
+}
+
+export interface SandboxStoragePolicy {
+  retentionDays: number | null;
+  budgetBytes: number | null;
+}
+
+export interface SandboxStorageReport {
+  hostFreeBytes: number;
+  lowDiskWarn: boolean;
+  lowDiskBlock: boolean;
+  baseImages: SandboxStoredImage[];
+  projectDisks: SandboxProjectDisk[];
+  tempBytes: number;
+  totalSandboxBytes: number;
+  budgetBytes: number | null;
+  overBudget: boolean;
+  reclaimableBytes: number;
+  policy: SandboxStoragePolicy;
+}
+
+export interface SandboxPruneOutcome {
+  freedBytes: number;
+  removedTempFiles: number;
+  removedImages: number;
+  removedProjectDisks: number;
+}
+
 interface SandboxStatusMeta {
   /** Tier of the image actually installed on disk (null when not installed). */
   tier?: SandboxTier | null;
@@ -2249,6 +2295,21 @@ declare global {
         install: (options?: { tier?: SandboxTier }) => Promise<{ success: boolean; tier?: SandboxTier; error?: string }>;
         /** Saves the preferred sandbox tier during Setup without downloading yet. */
         setTier: (tier: SandboxTier) => Promise<{ success: boolean; tier?: SandboxTier; error?: string }>;
+        /** Real-block disk usage breakdown for base images, project sandboxes, and temp files. */
+        storage: () => Promise<SandboxStorageReport>;
+        /** Updates sandbox retention/budget policy and returns the refreshed report. */
+        storagePolicy: (
+          policy: SandboxStoragePolicy,
+        ) => Promise<{ success: boolean; policy?: SandboxStoragePolicy; report?: SandboxStorageReport; error?: string }>;
+        /** Sweeps expired orphaned project disks, unused base images, and stale temp files. */
+        prune: () => Promise<{ success: boolean; outcome?: SandboxPruneOutcome; report?: SandboxStorageReport; error?: string }>;
+        /** Deletes one unused base image by file name. */
+        removeImage: (file: string) => Promise<{ success: boolean; freedBytes?: number; report?: SandboxStorageReport; error?: string }>;
+        /** Resets or deletes one project's kept sandbox layer (never touching host project files). */
+        resetDisk: (
+          key: string,
+          remove?: boolean,
+        ) => Promise<{ success: boolean; freedBytes?: number; report?: SandboxStorageReport; error?: string }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,
