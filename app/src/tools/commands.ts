@@ -5,7 +5,7 @@ import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
 import { markForeground, unmarkForeground } from "../tasks/taskStore";
 import { appendAgentBlock, finishAgentBlock, startAgentBlock } from "../terminal/terminalBus";
-import { NO_SANDBOX, publishGitNotice, refreshSandbox } from "../app/sandbox";
+import { NO_SANDBOX, publishGitNotice, recheckSandbox, refreshSandbox } from "../app/sandbox";
 import { isValidDebianPackage, MAX_APT_PACKAGES, normalizeAppTargets, SANDBOX_PACKS } from "../app/sandboxCatalog";
 
 /** Commands in the project folder, the way a developer uses a terminal: git, gh, package managers,
@@ -117,6 +117,7 @@ async function runInBox(
     const api = window.draggy?.commands;
     const place = sandboxOptions(ctx.permissionMode, outside || ctx.environment?.commandSandbox === "mac");
     const sandboxed = "sandbox" in place;
+    recheckSandbox();
 
     ctx.pushStep({
       id: stepId,
@@ -175,12 +176,15 @@ async function runInBox(
       });
 
     publishGitNotice(ctx.workspaceId, result.gitNotice);
+    // The notice takes up what the refusal found.
+    if (result.sandbox) void refreshSandbox();
     if (result.error && result.exitCode === undefined) {
       finishAgentBlock(runId, { status: "failed" });
+      const why = result.sandbox?.state === "failed" ? ctx.t("sandboxNoAnswerRefused") : result.error;
       ctx.patchStep(stepId, {
         isComplete: true,
         type: "error",
-        content: `${ctx.t("commandFailed")} \`${command}\`: ${result.error}`,
+        content: `${ctx.t("commandFailed")} \`${command}\`: ${why}`,
       });
       ctx.syncSteps();
       return toolFailed(`TOOL RESULT (run_command): Could not run the command. ${result.error}`);

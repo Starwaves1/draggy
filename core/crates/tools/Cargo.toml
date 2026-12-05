@@ -35,5 +35,6 @@ nix = { version = "0.30", features = ["fs", "signal", "process", "user"] }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+draggy-diagnostics = { path = "../diagnostics" }
 draggy-testkit = { path = "../testkit" }
 tempfile = "3"

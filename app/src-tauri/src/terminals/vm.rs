@@ -64,6 +64,8 @@ mod host {
     const WSL_STEP: Duration = Duration::from_secs(30 * 60);
     /// Told to the model when no VM can run its command, so it asks the user instead.
     const NOT_READY: &str = "The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.";
+    /// For a sandbox that is set up but failed or did not answer, which Draggy checks again.
+    const NOT_ANSWERING: &str = "The sandbox is not working, so the command was not run. Draggy checks it again in the background. Ask with request_outside_sandbox to run it with the user's approval.";
 
     struct Vms {
         setup: Arc<Setup>,
@@ -122,10 +124,24 @@ mod host {
         return setup.status().await;
     }
 
-    /// The status, selected/installed tier metadata, disk headroom, and on Windows `resume`. An Intel Mac answers
-    /// `macos`.
-    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    /// For a command: on Windows the last answer, so WSL that hangs refuses at once; the renderer and the button check again.
+    async fn last(setup: &Setup) -> Status {
+        #[cfg(not(windows))]
+        return setup.status();
+        #[cfg(windows)]
+        return setup.last().await;
+    }
+
+    /// The status, selected/installed tier metadata, disk headroom, and on Windows `resume`. `fresh` asks WSL again at
+    /// once, for the notice's button. An Intel Mac answers `macos`.
+    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
+        #[cfg(windows)]
+        if fresh {
+            setup.forget();
+        }
+        #[cfg(not(windows))]
+        let _ = fresh;
         let status = current(setup).await;
         // No guest kernel is pinned for Intel Macs, so their commands keep asking first and running on the Mac.
         #[cfg(target_os = "macos")]
@@ -509,8 +525,9 @@ mod host {
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
         let vms = vms(data_dir, resource_dir);
-        if current(&vms.setup).await != Status::Ready {
-            return json!({ "success": false, "error": NOT_READY });
+        let status = last(&vms.setup).await;
+        if status != Status::Ready {
+            return refusal(&status);
         }
         let cancel = CancelToken::new();
         if let Ok(mut runs) = RUNS.lock() {
@@ -559,6 +576,15 @@ mod host {
         }
     }
 
+    /// Why a command was not run, for the model, with the status the renderer words it from for the user.
+    fn refusal(status: &Status) -> Value {
+        let error = match status {
+            Status::Failed { .. } => NOT_ANSWERING,
+            _ => NOT_READY,
+        };
+        json!({ "success": false, "error": error, "sandbox": status })
+    }
+
     /// Stops a removed project's VM and deletes its kept layer. Windows containers are not kept per project yet.
     pub async fn forget(data_dir: &Path, resource_dir: Option<&Path>, root: &Path) {
         #[cfg(not(windows))]
@@ -602,6 +628,19 @@ mod host {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::time::Instant;
+
+        #[test]
+        fn a_sandbox_that_did_not_answer_is_not_called_missing() {
+            let failed = Status::Failed {
+                error: r"C:\Program Files\WSL\wslc.exe did not answer in 90 s".into(),
+            };
+            let refused = refusal(&failed);
+            assert_eq!(refused["error"], NOT_ANSWERING);
+            assert_eq!(refused["sandbox"]["state"], "failed");
+            let missing = refusal(&Status::Missing { bytes: 1 });
+            assert_eq!(missing["error"], NOT_READY);
+            assert_eq!(missing["sandbox"]["state"], "missing");
+        }
 
         #[tokio::test]
         async fn stopping_cancels_every_vm_command() {
@@ -695,9 +734,9 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a sandbox can run commands here: `ready`, `missing` with the download size, `needsWsl`, `unavailable` with
-/// the reason, `failed` with WSL's error, or `macos` on an Intel Mac, which has no sandbox.
-pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    host::status(data_dir, resource_dir).await
+/// the reason, `failed` with WSL's error, or `macos` on an Intel Mac, which has no sandbox. `fresh` asks WSL again at once.
+pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
+    host::status(data_dir, resource_dir, fresh).await
 }
 
 /// Downloads and sets up what is missing, or switches to `tier` when given. The renderer calls it only after the user
