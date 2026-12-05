@@ -617,6 +617,20 @@ fn launchers(project: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Where a booted VM's writable disk shows up: a root copy in `vm/run` on Linux, the project's kept disk on a Mac.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn vm_disk_made(data: &Path, project: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        let key = draggy_tools::vm::layer::key(project);
+        data.join("Draggy/sandbox/projects")
+            .join(key)
+            .join("layer.ext4")
+            .is_file()
+    } else {
+        std::fs::read_dir(data.join("Draggy/sandbox/vm/run")).map_or(0, Iterator::count) > 0
+    }
+}
+
 /// Ctrl-C, SIGTERM or SIGHUP while the VM is up stops it and deletes its root copy before the CLI exits.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
@@ -651,7 +665,7 @@ fn a_stop_signal_stops_the_vm() {
         let mut child = start(&project, &provider, &["--mode", "ask"], &env);
         let started = Instant::now();
         while launchers(project.path()).is_empty()
-            || std::fs::read_dir(&runs).map_or(0, Iterator::count) == 0
+            || !vm_disk_made(Path::new(&data), project.path())
         {
             assert!(started.elapsed() < Duration::from_secs(60), "the VM booted");
             std::thread::sleep(Duration::from_millis(50));
@@ -664,11 +678,18 @@ fn a_stop_signal_stops_the_vm() {
             launchers(project.path()).is_empty(),
             "{signal} stops the VM"
         );
-        assert_eq!(
-            std::fs::read_dir(&runs).expect("runs").count(),
-            0,
-            "{signal} deletes the root copy"
-        );
+        if cfg!(target_os = "macos") {
+            assert!(
+                vm_disk_made(Path::new(&data), project.path()),
+                "{signal} keeps the project's disk"
+            );
+        } else {
+            assert_eq!(
+                std::fs::read_dir(&runs).expect("runs").count(),
+                0,
+                "{signal} deletes the root copy"
+            );
+        }
         let state = std::fs::read_to_string(Path::new(&data).join("Draggy/sandbox-git.json"))
             .expect("git state");
         let state: Value = serde_json::from_str(&state).expect("json");
