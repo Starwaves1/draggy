@@ -229,10 +229,26 @@ mod host {
         }
     }
 
+    /// What a Mac's disk owns apart from the blocks its APFS clones share; elsewhere a disk's blocks are its own.
+    fn own_bytes(setup: &Setup, file: &Path) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        return setup.own_bytes(file);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (setup, file);
+            None
+        }
+    }
+
     pub fn storage_report(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
         let active = setup.active_image_file();
-        let report = inspect_storage(&data_dir.join("sandbox"), active.as_deref(), now_ms());
+        let report = inspect_storage(
+            &data_dir.join("sandbox"),
+            active.as_deref(),
+            now_ms(),
+            &|file| own_bytes(setup, file),
+        );
         serde_json::to_value(report).unwrap_or_else(|_| json!({}))
     }
 
@@ -257,7 +273,13 @@ mod host {
         let sandbox_dir = data_dir.join("sandbox");
         let active = setup.active_image_file();
         let policy = load_policy(&sandbox_dir);
-        let outcome = sweep_expired(&sandbox_dir, active.as_deref(), &policy, now_ms());
+        let outcome = sweep_expired(
+            &sandbox_dir,
+            active.as_deref(),
+            &policy,
+            now_ms(),
+            &|file| own_bytes(setup, file),
+        );
         json!({
             "success": true,
             "outcome": outcome,
@@ -289,7 +311,8 @@ mod host {
             Ok(path) => path,
             Err(error) => return json!({ "success": false, "error": error }),
         };
-        let pool = &vms(data_dir, resource_dir).pool;
+        let vms = vms(data_dir, resource_dir);
+        let pool = &vms.pool;
         let _turn = if let Some(ref project) = project {
             match pool.stopped(project).await {
                 Ok(guard) => Some(guard),
@@ -309,10 +332,11 @@ mod host {
         } else {
             None
         };
+        let own = |file: &Path| own_bytes(&vms.setup, file);
         let res = if remove {
-            delete_project_disk(&sandbox_dir, key)
+            delete_project_disk(&sandbox_dir, key, &own)
         } else {
-            reset_project_disk(&sandbox_dir, key)
+            reset_project_disk(&sandbox_dir, key, &own)
         };
         match res {
             Ok(freed) => json!({

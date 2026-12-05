@@ -372,6 +372,17 @@ fn install_steps(
     ))
 }
 
+/// What a Mac's disk owns apart from the blocks its APFS clones share; elsewhere a disk's blocks are its own.
+fn own_bytes(setup: &Setup, file: &Path) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    return setup.own_bytes(file);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (setup, file);
+        None
+    }
+}
+
 /// `draggy sandbox storage`: prints real-block disk usage for base images, project layers, and temp files.
 pub fn storage() -> u8 {
     let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
@@ -381,11 +392,13 @@ pub fn storage() -> u8 {
             return 1;
         }
     };
-    let active = setup().ok().and_then(|s| s.active_image_file());
+    let setup = setup().ok();
+    let active = setup.as_ref().and_then(Setup::active_image_file);
     let report = draggy_tools::vm::storage::inspect(
         &dir,
         active.as_deref(),
         draggy_tools::vm::storage::now_ms(),
+        &|file| own_bytes(setup.as_ref()?, file),
     );
     match serde_json::to_string_pretty(&report) {
         Ok(json) => {
@@ -408,13 +421,15 @@ pub fn prune() -> u8 {
             return 1;
         }
     };
-    let active = setup().ok().and_then(|s| s.active_image_file());
+    let setup = setup().ok();
+    let active = setup.as_ref().and_then(Setup::active_image_file);
     let policy = draggy_tools::vm::storage::load_policy(&dir);
     let outcome = draggy_tools::vm::storage::sweep_expired(
         &dir,
         active.as_deref(),
         &policy,
         draggy_tools::vm::storage::now_ms(),
+        &|file| own_bytes(setup.as_ref()?, file),
     );
     println!(
         "Freed {} MB (temp files: {}, images: {}, project disks: {}).",
@@ -435,10 +450,12 @@ pub fn reset_disk(key: &str, delete: bool) -> u8 {
             return 1;
         }
     };
+    let setup = setup().ok();
+    let own = |file: &Path| own_bytes(setup.as_ref()?, file);
     let res = if delete {
-        draggy_tools::vm::storage::delete_project_disk(&dir, key)
+        draggy_tools::vm::storage::delete_project_disk(&dir, key, &own)
     } else {
-        draggy_tools::vm::storage::reset_project_disk(&dir, key)
+        draggy_tools::vm::storage::reset_project_disk(&dir, key, &own)
     };
     match res {
         Ok(freed) => {

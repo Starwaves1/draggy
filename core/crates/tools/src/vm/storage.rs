@@ -155,7 +155,15 @@ fn metadata_disk_bytes(meta: &std::fs::Metadata) -> u64 {
     meta.len()
 }
 
-fn dir_disk_bytes(dir: &Path) -> (u64, u64) {
+/// The bytes a VM's disk holds alone, when the platform counts them apart from its blocks: an APFS clone shares the
+/// image's blocks, which its block count includes. None means its blocks are its own.
+pub type OwnBytes<'a> = &'a dyn Fn(&Path) -> Option<u64>;
+
+fn clone_disk_bytes(path: &Path, meta: &std::fs::Metadata, own: OwnBytes) -> u64 {
+    own(path).unwrap_or_else(|| metadata_disk_bytes(meta))
+}
+
+fn dir_disk_bytes(dir: &Path, own: OwnBytes) -> (u64, u64) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return (0, 0);
     };
@@ -170,11 +178,11 @@ fn dir_disk_bytes(dir: &Path) -> (u64, u64) {
             continue;
         }
         if meta.is_dir() {
-            let (d, l) = dir_disk_bytes(&path);
+            let (d, l) = dir_disk_bytes(&path, own);
             disk = disk.saturating_add(d);
             logical = logical.saturating_add(l);
         } else if meta.is_file() {
-            disk = disk.saturating_add(metadata_disk_bytes(&meta));
+            disk = disk.saturating_add(clone_disk_bytes(&path, &meta, own));
             logical = logical.saturating_add(meta.len());
         }
     }
@@ -202,7 +210,14 @@ fn is_dead_run_copy(name: &str) -> bool {
     {
         !Path::new("/proc").join(pid).exists()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        pid.parse().is_ok_and(|pid| {
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None)
+                == Err(nix::errno::Errno::ESRCH)
+        })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = pid;
         false
@@ -377,7 +392,12 @@ fn project_is_genuinely_missing(folder: &str) -> bool {
 }
 
 /// Inspects `sandbox_root` (e.g. `<data_dir>/sandbox`) and builds a real-block `StorageReport`.
-pub fn inspect(sandbox_root: &Path, active_image_file: Option<&str>, now: u64) -> StorageReport {
+pub fn inspect(
+    sandbox_root: &Path,
+    active_image_file: Option<&str>,
+    now: u64,
+    own: OwnBytes,
+) -> StorageReport {
     let policy = load_policy(sandbox_root);
     let host_free_bytes = free_bytes(sandbox_root).unwrap_or(0);
     let mut base_images = Vec::new();
@@ -428,7 +448,7 @@ pub fn inspect(sandbox_root: &Path, active_image_file: Option<&str>, now: u64) -
             if let Ok(meta) = std::fs::symlink_metadata(entry.path())
                 && meta.is_file()
             {
-                let bytes = metadata_disk_bytes(&meta);
+                let bytes = clone_disk_bytes(&entry.path(), &meta, own);
                 temp_bytes = temp_bytes.saturating_add(bytes);
                 if is_dead_run_copy(&name) {
                     reclaimable_bytes = reclaimable_bytes.saturating_add(bytes);
@@ -466,7 +486,7 @@ pub fn inspect(sandbox_root: &Path, active_image_file: Option<&str>, now: u64) -
             }
             let path = entry.path();
             let key = entry.file_name().to_string_lossy().into_owned();
-            let (disk_bytes, logical_bytes) = dir_disk_bytes(&path);
+            let (disk_bytes, logical_bytes) = dir_disk_bytes(&path, own);
             let project_path = read_project_path(&path);
             let missing_project = project_path
                 .as_deref()
@@ -539,6 +559,7 @@ pub fn sweep_expired(
     active_image_file: Option<&str>,
     policy: &StoragePolicy,
     now: u64,
+    own: OwnBytes,
 ) -> PruneOutcome {
     let mut outcome = PruneOutcome::default();
     let vm = vm_dir(sandbox_root);
@@ -548,8 +569,10 @@ pub fn sweep_expired(
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = entry.path();
-            if is_dead_run_copy(&name) {
-                let bytes = file_disk_bytes(&path);
+            if is_dead_run_copy(&name)
+                && let Ok(meta) = std::fs::metadata(&path)
+            {
+                let bytes = clone_disk_bytes(&path, &meta, own);
                 if std::fs::remove_file(&path).is_ok() {
                     outcome.freed_bytes = outcome.freed_bytes.saturating_add(bytes);
                     outcome.removed_temp_files += 1;
@@ -626,7 +649,7 @@ pub fn sweep_expired(
                 let Ok(mut locks) = try_lock_project_layer(&projects, &key) else {
                     continue;
                 };
-                let (bytes, _) = dir_disk_bytes(&path);
+                let (bytes, _) = dir_disk_bytes(&path, own);
                 locks.release_layer_handle();
                 if std::fs::remove_dir_all(&path).is_ok() {
                     outcome.freed_bytes = outcome.freed_bytes.saturating_add(bytes);
@@ -671,7 +694,7 @@ pub fn project_disk_path(sandbox_root: &Path, key: &str) -> Result<Option<PathBu
 
 /// Resets one project's kept sandbox layer by removing its layer folder (refused while locked by a running VM).
 /// Files in the host project folder stay untouched.
-pub fn reset_project_disk(sandbox_root: &Path, key: &str) -> Result<u64, String> {
+pub fn reset_project_disk(sandbox_root: &Path, key: &str, own: OwnBytes) -> Result<u64, String> {
     validate_project_key(key)?;
     let projects = projects_dir(sandbox_root);
     let dir = projects.join(key);
@@ -680,7 +703,7 @@ pub fn reset_project_disk(sandbox_root: &Path, key: &str) -> Result<u64, String>
     }
     let mut locks = try_lock_project_layer(&projects, key)?;
     let bytes = if let Some(layer) = project_layer_file(&dir) {
-        let size = file_disk_bytes(&layer);
+        let size = own(&layer).unwrap_or_else(|| file_disk_bytes(&layer));
         locks.release_layer_handle();
         std::fs::remove_file(&layer).map_err(|error| error.to_string())?;
         size
@@ -692,7 +715,7 @@ pub fn reset_project_disk(sandbox_root: &Path, key: &str) -> Result<u64, String>
 
 /// Deletes an entire project sandbox metadata directory (used for missing/removed projects).
 /// Refused while locked by a running VM.
-pub fn delete_project_disk(sandbox_root: &Path, key: &str) -> Result<u64, String> {
+pub fn delete_project_disk(sandbox_root: &Path, key: &str, own: OwnBytes) -> Result<u64, String> {
     validate_project_key(key)?;
     let projects = projects_dir(sandbox_root);
     let dir = projects.join(key);
@@ -700,7 +723,7 @@ pub fn delete_project_disk(sandbox_root: &Path, key: &str) -> Result<u64, String
         return Err("Project sandbox disk was not found.".to_owned());
     }
     let mut locks = try_lock_project_layer(&projects, key)?;
-    let (bytes, _) = dir_disk_bytes(&dir);
+    let (bytes, _) = dir_disk_bytes(&dir, own);
     locks.release_layer_handle();
     std::fs::remove_dir_all(&dir).map_err(|error| error.to_string())?;
     Ok(bytes)
@@ -785,16 +808,17 @@ mod tests {
             Some("draggy-sandbox-full-trixie-20261201-amd64.ext4"),
             &StoragePolicy::default(),
             future,
+            &|_| None,
         );
         assert_eq!(keep_bootable.removed_images, 0);
         assert!(vm.join(active_name).is_file());
         assert!(vm.join(old_name).is_file());
 
         // Locked layer refuses reset/delete.
-        assert!(reset_project_disk(&root, "locked-proj").is_err());
-        assert!(delete_project_disk(&root, "locked-proj").is_err());
+        assert!(reset_project_disk(&root, "locked-proj", &|_| None).is_err());
+        assert!(delete_project_disk(&root, "locked-proj", &|_| None).is_err());
 
-        let report = inspect(&root, Some(active_name), future);
+        let report = inspect(&root, Some(active_name), future, &|_| None);
         assert_eq!(report.base_images.len(), 2);
         assert!(
             report
@@ -809,7 +833,13 @@ mod tests {
                 .any(|d| d.key == "unmounted-proj" && !d.missing_project)
         );
 
-        let pruned = sweep_expired(&root, Some(active_name), &StoragePolicy::default(), future);
+        let pruned = sweep_expired(
+            &root,
+            Some(active_name),
+            &StoragePolicy::default(),
+            future,
+            &|_| None,
+        );
         assert_eq!(pruned.removed_images, 1);
         assert!(projects.join("active-proj/layer.ext4").is_file());
         assert!(projects.join("unmounted-proj/layer.ext4").is_file());
@@ -817,6 +847,29 @@ mod tests {
         assert!(!projects.join("gone-proj").exists());
         assert!(vm.join(active_name).is_file());
         drop(locked_file);
+    }
+
+    #[test]
+    fn a_clone_counts_only_the_bytes_it_owns() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("sandbox");
+        let project = root.join("projects/p1");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        std::fs::create_dir_all(root.join("vm/run")).expect("mkdir");
+        let layer = project.join("layer.ext4");
+        std::fs::write(&layer, vec![1u8; 1 << 20]).expect("write");
+        std::fs::write(root.join("vm/run/1-0.ext4"), vec![1u8; 1 << 20]).expect("write");
+        let own = |path: &Path| {
+            path.extension()
+                .is_some_and(|ext| ext == "ext4")
+                .then_some(7)
+        };
+        let report = inspect(&root, None, now_ms(), &own);
+        assert_eq!(report.project_disks[0].disk_bytes, 7);
+        assert_eq!(report.temp_bytes, 7);
+        let blocks = inspect(&root, None, now_ms(), &|_| None);
+        assert!(blocks.project_disks[0].disk_bytes >= 1 << 20);
+        assert_eq!(reset_project_disk(&root, "p1", &own), Ok(7));
     }
 
     #[test]
@@ -834,8 +887,14 @@ mod tests {
         assert!(remove_base_image(&root, "other.txt", Some(active)).is_err());
 
         for bad_key in ["", ".", "..", "C:", "C:foo", "a/b", r"a\b", "proj.1"] {
-            assert!(reset_project_disk(&root, bad_key).is_err(), "{bad_key:?}");
-            assert!(delete_project_disk(&root, bad_key).is_err(), "{bad_key:?}");
+            assert!(
+                reset_project_disk(&root, bad_key, &|_| None).is_err(),
+                "{bad_key:?}"
+            );
+            assert!(
+                delete_project_disk(&root, bad_key, &|_| None).is_err(),
+                "{bad_key:?}"
+            );
         }
     }
 }
