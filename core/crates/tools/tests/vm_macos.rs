@@ -194,8 +194,8 @@ async fn commands_run_in_the_guest_and_see_only_the_project() {
     .await;
     assert_eq!(
         mounts.output.trim(),
-        "/mnt/agent\n/mnt/project",
-        "the project and the read-only agent share are the only host shares"
+        "/mnt/project",
+        "the project is the only host share commands see"
     );
     pool.stop_all().await;
 }
