@@ -1,11 +1,14 @@
 //! Commands in a virtual machine that sees only the project folder. One trait, one backend per OS: libkrun on Linux,
 //! Virtualization.framework on macOS, WSL containers on Windows. `pool` keeps one VM per project; issue #278 explains.
 
+pub mod apps;
 pub mod git_guard;
 #[cfg(target_os = "linux")]
 pub mod krun;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod launch;
+#[cfg(target_os = "linux")]
+pub mod layer;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
@@ -15,6 +18,7 @@ mod mux;
 pub mod pool;
 pub mod proxy;
 pub mod setup;
+pub mod storage;
 #[cfg(target_os = "macos")]
 pub mod vz;
 #[cfg(any(windows, test))]
@@ -42,6 +46,9 @@ pub struct VmConfig {
     /// Either way the guest has no network device. On, its commands reach public addresses through the host's proxy
     /// (`proxy.rs`) and `PROXY_ENV`, so only tools that honor proxy variables get out. Off, nothing gets out.
     pub network: bool,
+    /// Optional host-controlled proxy gate for network-off VMs (`ProxyGate::deny_all()` by default,
+    /// temporarily opened only to `APT_MIRROR_HOSTS` during approved `request_sandbox_app` installs).
+    pub proxy_gate: Option<proxy::ProxyGate>,
     pub vcpus: u8,
     pub ram_mib: u32,
 }
@@ -63,12 +70,16 @@ pub const PROXY_ENV: [(&str, &str); 7] = [
     ("NODE_USE_ENV_PROXY", "1"),
 ];
 
-/// One command: run with `/bin/sh -c` in `cwd`, a folder relative to the project.
+/// One command: run with `/bin/sh -c` in `cwd`, a folder relative to the project, or for a root run any absolute
+/// guest folder the host chose.
 #[derive(Clone, Debug, Default)]
 pub struct ExecRequest {
     pub command: String,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Runs as root in the guest; otherwise as the ordinary user. Only the host sets it. The Windows backend runs
+    /// every command as root for now.
+    pub root: bool,
     /// Gets the output live, in order, in chunks of at most 64 KiB; past `OUTPUT_CHUNKS` behind, chunks are skipped
     /// and a one-line marker says how many bytes. The returned output is still captured whole, within the limits.
     pub output: Option<mpsc::Sender<(Stream, String)>>,
@@ -129,6 +140,9 @@ pub enum SandboxError {
     /// Only the reason: the app's notice and the CLI's command error already say the VM failed.
     #[error("{0}")]
     Boot(String),
+    /// Another process, such as a second Draggy window or the CLI, runs a VM on the project's disk.
+    #[error("this project's sandbox is open in another Draggy window or draggy command")]
+    InUse,
     #[error("the guest agent is unreachable: {0}")]
     Agent(#[source] io::Error),
     #[error("the guest agent broke the protocol: {0}")]
@@ -142,10 +156,13 @@ pub enum SandboxError {
 pub trait Sandbox: Sized {
     type Config;
 
+    /// A project's next VM boots only once its previous one stopped, for a backend whose VMs would share a disk.
+    const ONE_PER_PROJECT: bool = false;
+
     fn start(config: Self::Config) -> impl Future<Output = Result<Self, SandboxError>> + Send;
 
-    /// Cancel kills the run's process group in the guest. A process that left the group with setsid lives on
-    /// until the VM stops.
+    /// Cancel kills the run's process group in the guest. A process an ordinary run started with setsid lives on
+    /// until the VM stops; nothing a root run started outlives it.
     fn exec(
         &self,
         request: &ExecRequest,
@@ -166,9 +183,12 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
                 let name = name
                     .to_str()
                     .ok_or_else(|| SandboxError::Cwd(request.cwd.clone()))?;
-                cwd.push('/');
+                if !cwd.ends_with('/') {
+                    cwd.push('/');
+                }
                 cwd.push_str(name);
             }
+            Component::RootDir if request.root => cwd = "/".into(),
             Component::CurDir => {}
             _ => return Err(SandboxError::Cwd(request.cwd.clone())),
         }
@@ -177,6 +197,7 @@ pub fn guest_request(request: &ExecRequest) -> Result<wire::Request, SandboxErro
         argv: vec!["/bin/sh".into(), "-c".into(), request.command.clone()],
         cwd,
         env: request.env.clone(),
+        root: request.root,
     })
 }
 
@@ -568,6 +589,22 @@ mod tests {
             guest_request(&request("true", "")).expect("root").cwd,
             GUEST_PROJECT
         );
+        for (cwd, guest) in [
+            ("/", "/"),
+            ("/usr/src", "/usr/src"),
+            ("src", "/mnt/project/src"),
+        ] {
+            let request = ExecRequest {
+                root: true,
+                ..request("true", cwd)
+            };
+            assert_eq!(guest_request(&request).expect("root").cwd, guest);
+        }
+        let root_up = ExecRequest {
+            root: true,
+            ..request("true", "/usr/..")
+        };
+        assert!(guest_request(&root_up).is_err());
     }
 
     #[test]

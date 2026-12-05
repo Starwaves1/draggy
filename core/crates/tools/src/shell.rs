@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Captured, SpawnError, SpawnOptions};
 use crate::vm::pool::Pool;
-use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox};
+use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox, SandboxError};
 
 const DEFAULT_TIMEOUT_MS: f64 = 120_000.0;
 const MIN_TIMEOUT_MS: f64 = 1_000.0;
@@ -252,6 +252,8 @@ pub struct CommandRequest {
     pub cancel: CancelToken,
     /// Runs the command inside the host sandbox when set, and refuses when none is available.
     pub sandbox: Option<crate::sandbox::Boxed>,
+    /// Runs it as root in the VM, which the user allowed. Commands on the host ignore it.
+    pub root: bool,
 }
 
 /// A command that ran to an end, a timeout or a cancel.
@@ -396,6 +398,10 @@ where
         .strip_prefix(project)
         .map(Path::to_path_buf)
         .unwrap_or(request.cwd);
+    // The model's commands, root ones too, run in the project; only the host picks a folder outside it.
+    if cwd.has_root() {
+        return Err(ShellError::Vm(SandboxError::Cwd(cwd).to_string()));
+    }
     let limit = timeout_for(request.timeout_ms);
     tracing::info!(target: "tools.shell", shell, network, timeout_ms = %limit.as_millis(), "vm command starting");
     let started = std::time::Instant::now();
@@ -409,6 +415,7 @@ where
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
+            root: request.root,
             output: Some(sender),
         };
         let watch = async {
@@ -457,6 +464,99 @@ where
         output: rendered.text,
         truncated: rendered.truncated,
         shell: shell.to_owned(),
+        duration,
+    })
+}
+
+/// Runs a host-chosen root command (such as an approved `request_sandbox_app` install) in `/`,
+/// outside `/mnt/project`, with a clean environment + proxy variables and a temporary proxy lease
+/// restricted strictly to `hosts`.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_host_root_in_vm_scoped_hosts<B>(
+    pool: &Pool<B>,
+    project: &Path,
+    network: bool,
+    hosts: &[&str],
+    command: String,
+    timeout_ms: Option<f64>,
+    cancel: CancelToken,
+    on_output: Option<&(dyn Fn(&str) + Sync)>,
+) -> Result<CommandOutput, ShellError>
+where
+    B: Sandbox + Send + Sync + 'static,
+    B::Config: Send,
+{
+    if command.trim().is_empty() {
+        return Err(ShellError::NoCommand);
+    }
+    let command = format!("exec /bin/bash -c {}", sh_quote(&command));
+    let limit = timeout_for(timeout_ms);
+    tracing::info!(target: "tools.shell", network, timeout_ms = %limit.as_millis(), "host root sandbox install starting");
+    let started = std::time::Instant::now();
+    let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);
+    let inner = CancelToken::new();
+    let mut env: Vec<(String, String)> = NON_INTERACTIVE_ENV
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    for (name, value) in crate::vm::PROXY_ENV {
+        env.push((name.to_owned(), value.to_owned()));
+    }
+    let run = async {
+        let exec = ExecRequest {
+            command,
+            // Run outside `/mnt/project` so links or scripts planted by unprivileged commands are never followed.
+            cwd: PathBuf::from("/"),
+            env,
+            root: true,
+            output: Some(sender),
+        };
+        let watch = async {
+            let stop = tokio::select! {
+                () = cancel.cancelled() => Stop::Cancelled,
+                () = tokio::time::sleep(limit) => Stop::TimedOut,
+            };
+            inner.cancel();
+            stop
+        };
+        let running = pool.exec_scoped_hosts(project, network, hosts, &exec, &inner, OUTPUT_LIMITS);
+        tokio::pin!(running);
+        tokio::select! {
+            result = &mut running => (result, None),
+            stop = watch => (running.await, Some(stop)),
+        }
+    };
+    let collect = async {
+        let mut capture = Capture::new(OUTPUT_LIMITS);
+        while let Some((_, chunk)) = chunks.recv().await {
+            if let Some(on_output) = on_output {
+                on_output(&chunk);
+            }
+            capture.push(&chunk);
+        }
+        capture.finish()
+    };
+    let ((result, stop), captured) = tokio::join!(run, collect);
+    let output = result.map_err(|error| ShellError::Vm(error.to_string()))?;
+    let timed_out = matches!(stop, Some(Stop::TimedOut));
+    let cancelled = matches!(stop, Some(Stop::Cancelled));
+    let exit_code = output.exit.and_then(|exit| exit.code);
+    let signal = output
+        .exit
+        .and_then(|exit| exit.signal)
+        .map(|signal| signal.to_string());
+    let duration = started.elapsed();
+    tracing::info!(target: "tools.shell", duration_ms = %duration.as_millis(), exit_code = ?exit_code, timed_out, cancelled, "host root sandbox install finished");
+    let rendered = render(captured);
+    Ok(CommandOutput {
+        success: exit_code == Some(0) && !timed_out && !cancelled,
+        exit_code,
+        signal,
+        timed_out,
+        cancelled,
+        output: rendered.text,
+        truncated: rendered.truncated,
+        shell: "bash".to_owned(),
         duration,
     })
 }
@@ -547,6 +647,7 @@ mod tests {
             base_env: None,
             cancel: CancelToken::new(),
             sandbox: None,
+            root: false,
         }
     }
 
@@ -744,6 +845,7 @@ mod tests {
             base_env: None,
             cancel: CancelToken::new(),
             sandbox: None,
+            root: false,
         })
         .await;
         let message = no_folder.expect_err("no folder").to_string();
@@ -858,6 +960,7 @@ mod vm_tests {
             base_env: Some(vec![("SECRET_TOKEN".into(), "x".into())]),
             cancel: CancelToken::new(),
             sandbox: None,
+            root: false,
         }
     }
 
@@ -927,6 +1030,10 @@ mod vm_tests {
         let (pool, seen) = pool();
         let outside = run_in_vm(&pool, Path::new("/p"), false, request("ls", "/etc"), None).await;
         assert!(matches!(outside, Err(ShellError::Vm(_))), "{outside:?}");
+        let mut root = request("ls", "/etc");
+        root.root = true;
+        let root = run_in_vm(&pool, Path::new("/p"), false, root, None).await;
+        assert!(matches!(root, Err(ShellError::Vm(_))), "{root:?}");
         let mut pwsh = request("ls", "/p");
         pwsh.shell = Some("pwsh".into());
         let pwsh = run_in_vm(&pool, Path::new("/p"), false, pwsh, None).await;

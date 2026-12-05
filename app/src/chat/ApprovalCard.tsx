@@ -24,9 +24,15 @@ const isTyping = (target: EventTarget | null) =>
 export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
+  const sandboxApp = approval?.kind === "sandboxApp" ? approval.appInstall : undefined;
   // A command that cannot be read safely is never remembered, so only "once" is offered for it.
   const remembers = !command || Boolean(approval?.allows?.length);
-  const offered = CHOICES.filter((choice) => remembers || choice.answer === "once");
+  const offered = sandboxApp
+    ? [
+        { answer: "once" as const, label: "sandboxInstallForProject", primary: true },
+        ...(sandboxApp.canSetDefault ? [{ answer: "workspace" as const, label: "sandboxAddToDefault" }] : []),
+      ]
+    : CHOICES.filter((choice) => remembers || choice.answer === "once");
   const answers: ApprovalAnswer[] = [...offered.map((choice) => choice.answer), "no"];
   const pending = Boolean(approval && !step.answer && onAnswer);
   // On a rail the node marks the answer, so the row drops its own icon.
@@ -87,7 +93,20 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
     <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="mb-4 rounded-md border border-rule-strong bg-surface-base p-4">
       <p className="text-[0.8125rem] text-warn">{t("approvalNeeded")}</p>
 
-      {command ? (
+      {sandboxApp ? (
+        <>
+          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalInstallApp")}</p>
+          <p className="mt-1 font-mono text-[0.8125rem] text-text-primary break-all">{sandboxApp.label}</p>
+          {sandboxApp.reason && (
+            <p className="mt-1 text-[0.8125rem] text-text-secondary">{sandboxApp.reason}</p>
+          )}
+          {sandboxApp.packages.length > 0 && (
+            <p className="mt-1 font-mono text-[0.75rem] text-text-tertiary break-all">
+              {t("sandboxPackagesList").replace("{packages}", sandboxApp.packages.join(", "))}
+            </p>
+          )}
+        </>
+      ) : command ? (
         <>
           <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalRunCommand")}</p>
           <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">

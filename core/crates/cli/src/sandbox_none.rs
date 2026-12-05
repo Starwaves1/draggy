@@ -34,6 +34,18 @@ pub fn status() -> u8 {
     1
 }
 
-pub fn install(_: Option<&Path>) -> u8 {
+pub fn install(_: Option<&Path>, _: Option<&str>) -> u8 {
+    status()
+}
+
+pub fn storage() -> u8 {
+    status()
+}
+
+pub fn prune() -> u8 {
+    status()
+}
+
+pub fn reset_disk(_: &str, _: bool) -> u8 {
     status()
 }

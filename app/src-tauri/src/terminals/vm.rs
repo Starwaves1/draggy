@@ -12,13 +12,24 @@ mod host {
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
     use std::time::Duration;
 
-    use draggy_tools::shell::{CommandRequest, run_in_vm};
+    use draggy_tools::shell::{CommandRequest, run_host_root_in_vm_scoped_hosts, run_in_vm};
     use draggy_tools::spawn::CancelToken;
+    use draggy_tools::vm::apps::{
+        APT_MIRROR_HOSTS, AppInstallKind, AppInstallScope, CURATED_PACKS,
+        build_apt_install_command, resolve_request,
+    };
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
     #[cfg(target_os = "macos")]
     use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
-    use draggy_tools::vm::setup::{Download, Status};
+    use draggy_tools::vm::setup::{
+        Download, ImageKind, LOW_DISK_BLOCK_BYTES, LOW_DISK_WARN_BYTES, SandboxTier, Status,
+        all_tiers, check_free_space, free_bytes, pinned_for_tier, save_selected_tier,
+    };
+    use draggy_tools::vm::storage::{
+        StoragePolicy, delete_project_disk, inspect as inspect_storage, load_policy, now_ms,
+        project_disk_path, remove_base_image, reset_project_disk, save_policy, sweep_expired,
+    };
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
     use serde_json::{Value, json};
@@ -31,6 +42,16 @@ mod host {
         pub shell: Option<String>,
         pub timeout: Option<f64>,
         pub network: bool,
+        pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
+    }
+
+    pub struct VmAppInstall {
+        pub run_id: String,
+        pub root: PathBuf,
+        pub network: bool,
+        pub kind: AppInstallKind,
+        pub targets: Vec<String>,
+        pub scope: AppInstallScope,
         pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
     }
 
@@ -60,15 +81,22 @@ mod host {
             let setup = {
                 let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
                 let lib_dir = resource_dir.map(|dir| dir.join("sandbox").join("krun"));
-                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir);
+                // Chats without a project, in the storage's chats folder, get a throwaway layer.
+                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher, lib_dir)
+                    .with_throwaway(data_dir.join("chats"));
                 setup.sweep_runs();
+                // A new image leaves a mark for the chat's one notice, which the CLI also takes.
+                setup.sweep_projects();
                 Arc::new(setup)
             };
             #[cfg(target_os = "macos")]
             let setup = {
                 let launcher = super::super::launch::find_launcher(resource_dir, LAUNCHER);
-                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher);
+                // Chats without a project get a throwaway disk, as on Linux.
+                let setup = Setup::new(data_dir.join("sandbox").join("vm"), launcher)
+                    .with_throwaway(data_dir.join("chats"));
                 setup.sweep_runs();
+                setup.sweep_projects();
                 Arc::new(setup)
             };
             #[cfg(windows)]
@@ -94,8 +122,8 @@ mod host {
         return setup.status().await;
     }
 
-    /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
-    /// the restart WSL needs, so the renderer goes on with it. An Intel Mac answers `macos`.
+    /// The status, selected/installed tier metadata, disk headroom, and on Windows `resume`. An Intel Mac answers
+    /// `macos`.
     pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
         let status = current(setup).await;
@@ -107,13 +135,25 @@ mod host {
         {
             return json!({ "state": "macos" });
         }
-        let status = serde_json::to_value(status)
+        let mut status = serde_json::to_value(status)
             .unwrap_or_else(|error| json!({ "state": "failed", "error": error.to_string() }));
+        #[cfg(not(windows))]
+        let (kind, installed_tier) = (ImageKind::Disk, setup.installed_tier());
+        #[cfg(windows)]
+        let (kind, installed_tier) = (ImageKind::Tarball, setup.installed_tier().await);
+        status["tier"] = json!(installed_tier);
+        status["selectedTier"] = json!(setup.tier());
+        status["tiers"] = json!(all_tiers(kind));
+        status["packs"] = json!(CURATED_PACKS);
+        let sandbox_dir = data_dir.join("sandbox");
+        if let Some(free) = free_bytes(&sandbox_dir) {
+            status["hostFreeBytes"] = json!(free);
+            status["lowDiskWarn"] = json!(free < LOW_DISK_WARN_BYTES);
+            status["lowDiskBlock"] = json!(free < LOW_DISK_BLOCK_BYTES);
+        }
         #[cfg(windows)]
         if setup.resume_pending() {
-            let mut status = status;
             status["resume"] = json!(true);
-            return status;
         }
         status
     }
@@ -148,11 +188,244 @@ mod host {
         }
     }
 
-    pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-        let setup = &vms(data_dir, resource_dir).setup;
-        match setup.install(fetch).await {
-            Ok(()) => json!({ "success": true }),
+    pub async fn install(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        tier: Option<SandboxTier>,
+    ) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        let outcome = match tier {
+            Some(chosen) => vms.setup.install_tier(chosen, fetch).await,
+            None => vms.setup.install(fetch).await,
+        };
+        match outcome {
+            Ok(()) => {
+                if tier.is_some() {
+                    // Stop running VMs so active projects boot the new tier image on their next command.
+                    vms.pool.stop_all().await;
+                    #[cfg(not(windows))]
+                    vms.setup.sweep_projects();
+                }
+                json!({ "success": true, "tier": vms.setup.tier() })
+            }
             Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub fn set_tier(data_dir: &Path, tier: SandboxTier) -> Value {
+        #[cfg(not(windows))]
+        let kind = ImageKind::Disk;
+        #[cfg(windows)]
+        let kind = ImageKind::Tarball;
+        if draggy_tools::vm::setup::pinned_for_tier(tier, kind).is_none() {
+            return json!({
+                "success": false,
+                "error": format!("The {} sandbox image is not published yet.", tier.as_str()),
+            });
+        }
+        match save_selected_tier(&data_dir.join("sandbox"), tier) {
+            Ok(()) => json!({ "success": true, "tier": tier }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub fn storage_report(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let active = setup.active_image_file();
+        let report = inspect_storage(&data_dir.join("sandbox"), active.as_deref(), now_ms());
+        serde_json::to_value(report).unwrap_or_else(|_| json!({}))
+    }
+
+    pub fn set_storage_policy(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        policy: StoragePolicy,
+    ) -> Value {
+        let sandbox_dir = data_dir.join("sandbox");
+        match save_policy(&sandbox_dir, policy) {
+            Ok(saved) => json!({
+                "success": true,
+                "policy": saved,
+                "report": storage_report(data_dir, resource_dir),
+            }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub fn prune(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let sandbox_dir = data_dir.join("sandbox");
+        let active = setup.active_image_file();
+        let policy = load_policy(&sandbox_dir);
+        let outcome = sweep_expired(&sandbox_dir, active.as_deref(), &policy, now_ms());
+        json!({
+            "success": true,
+            "outcome": outcome,
+            "report": storage_report(data_dir, resource_dir),
+        })
+    }
+
+    pub fn remove_image(data_dir: &Path, resource_dir: Option<&Path>, file: &str) -> Value {
+        let setup = &vms(data_dir, resource_dir).setup;
+        let active = setup.active_image_file();
+        match remove_base_image(&data_dir.join("sandbox"), file, active.as_deref()) {
+            Ok(freed) => json!({
+                "success": true,
+                "freedBytes": freed,
+                "report": storage_report(data_dir, resource_dir),
+            }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub async fn reset_disk(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        key: &str,
+        remove: bool,
+    ) -> Value {
+        let sandbox_dir = data_dir.join("sandbox");
+        let project = match project_disk_path(&sandbox_dir, key) {
+            Ok(path) => path,
+            Err(error) => return json!({ "success": false, "error": error }),
+        };
+        let pool = &vms(data_dir, resource_dir).pool;
+        let _turn = if let Some(ref project) = project {
+            match pool.stopped(project).await {
+                Ok(guard) => Some(guard),
+                Err(error) => return json!({ "success": false, "error": error.to_string() }),
+            }
+        } else {
+            None
+        };
+        let _canon_turn = if let Some(ref project) = project
+            && let Ok(canon) = std::fs::canonicalize(project)
+            && canon != *project
+        {
+            match pool.stopped(&canon).await {
+                Ok(guard) => Some(guard),
+                Err(error) => return json!({ "success": false, "error": error.to_string() }),
+            }
+        } else {
+            None
+        };
+        let res = if remove {
+            delete_project_disk(&sandbox_dir, key)
+        } else {
+            reset_project_disk(&sandbox_dir, key)
+        };
+        match res {
+            Ok(freed) => json!({
+                "success": true,
+                "freedBytes": freed,
+                "report": storage_report(data_dir, resource_dir),
+            }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
+    pub async fn install_app(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        req: VmAppInstall,
+    ) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        if current(&vms.setup).await != Status::Ready {
+            return json!({
+                "success": false,
+                "status": "unavailable",
+                "error": NOT_READY,
+            });
+        }
+        let resolved = match resolve_request(req.kind, &req.targets) {
+            Ok(res) => res,
+            Err(error) => {
+                return json!({ "success": false, "status": "failed", "error": error });
+            }
+        };
+        let sandbox_dir = data_dir.join("sandbox");
+        if let Err(error) = check_free_space(&sandbox_dir, 0) {
+            return json!({ "success": false, "status": "insufficient_disk", "error": error });
+        }
+        let command = match build_apt_install_command(&resolved.packages) {
+            Ok(cmd) => cmd,
+            Err(error) => {
+                return json!({ "success": false, "status": "failed", "error": error });
+            }
+        };
+
+        let cancel = CancelToken::new();
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.insert(req.run_id.clone(), cancel.clone());
+        }
+        let on_output = req.on_output;
+        // Host-controlled root helper in `/` (outside `/mnt/project`) with scoped mirror lease.
+        let result = run_host_root_in_vm_scoped_hosts(
+            &vms.pool,
+            &req.root,
+            req.network,
+            &APT_MIRROR_HOSTS,
+            command,
+            Some(600_000.0),
+            cancel,
+            Some(&|chunk: &str| on_output(chunk)),
+        )
+        .await;
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.remove(&req.run_id);
+        }
+        let git_notice = super::git_notice(&req.root).await;
+        match result {
+            Ok(output) if output.success => {
+                #[cfg(not(windows))]
+                let kind = ImageKind::Disk;
+                #[cfg(windows)]
+                let kind = ImageKind::Tarball;
+                let mut updated_default_tier: Option<SandboxTier> = None;
+                if req.scope == AppInstallScope::Default
+                    && let Some(target_tier) = resolved.implies_tier
+                    && pinned_for_tier(target_tier, kind).is_some()
+                    && target_tier > vms.setup.tier()
+                    && vms
+                        .setup
+                        .stage_tier_default(target_tier, fetch)
+                        .await
+                        .is_ok()
+                {
+                    updated_default_tier = Some(target_tier);
+                }
+                json!({
+                    "success": true,
+                    "status": "installed",
+                    "packages": resolved.packages,
+                    "label": resolved.label,
+                    "scope": req.scope,
+                    "updatedDefaultTier": updated_default_tier,
+                    "output": output.output,
+                    "gitNotice": git_notice,
+                })
+            }
+            Ok(output) => json!({
+                "success": false,
+                "status": "failed",
+                "packages": resolved.packages,
+                "label": resolved.label,
+                "scope": req.scope,
+                "updatedDefaultTier": Value::Null,
+                "output": output.output,
+                "error": format!("Package installation exited with code {:?}.", output.exit_code),
+                "gitNotice": git_notice,
+            }),
+            Err(error) => json!({
+                "success": false,
+                "status": "failed",
+                "packages": resolved.packages,
+                "label": resolved.label,
+                "scope": req.scope,
+                "updatedDefaultTier": Value::Null,
+                "error": error.to_string(),
+                "gitNotice": git_notice,
+            }),
         }
     }
 
@@ -227,6 +500,8 @@ mod host {
             base_env: None,
             cancel,
             sandbox: None,
+            // Root for every command until the per-chat grant lands.
+            root: true,
         };
         let on_output = run.on_output;
         let result = run_in_vm(
@@ -258,6 +533,19 @@ mod host {
                 json!({ "success": false, "error": error.to_string(), "gitNotice": git_notice })
             }
         }
+    }
+
+    /// Stops a removed project's VM and deletes its kept layer. Windows containers are not kept per project yet.
+    pub async fn forget(data_dir: &Path, resource_dir: Option<&Path>, root: &Path) {
+        #[cfg(not(windows))]
+        {
+            let vms = vms(data_dir, resource_dir);
+            if let Err(error) = vms.setup.reset(&vms.pool, root).await {
+                tracing::warn!(target: "tools.vm", %error, "the removed project's sandbox layer was kept");
+            }
+        }
+        #[cfg(windows)]
+        let _ = (data_dir, resource_dir, root);
     }
 
     pub fn cancel(run_id: &str) -> bool {
@@ -317,6 +605,7 @@ mod host {
             });
             Download {
                 url,
+                snapshot: String::new(),
                 file: "disk".into(),
                 size: 100,
                 sha256: String::new(),
@@ -387,16 +676,55 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     host::status(data_dir, resource_dir).await
 }
 
-/// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
-/// the Draggy installer began before Windows restarted. It never runs an administrator step.
-pub async fn install(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
-    host::install(data_dir, resource_dir).await
+/// Downloads and sets up what is missing, or switches to `tier` when given. The renderer calls it only after the user
+/// agreed, or to resume the setup the Draggy installer began before Windows restarted. It never runs an administrator
+/// step.
+pub async fn install(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    tier: Option<draggy_tools::vm::setup::SandboxTier>,
+) -> Value {
+    host::install(data_dir, resource_dir, tier).await
 }
 
 /// Windows: installs or updates WSL as the Draggy installer does, behind the UAC prompt, only after the user agreed.
 /// Answers `declined` when the user said No at the prompt, `offline` when Windows reported no internet.
 pub async fn install_wsl(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
     host::install_wsl(data_dir, resource_dir).await
+}
+
+/// Saves the chosen sandbox tier without triggering a download.
+pub fn set_tier(data_dir: &Path, tier: draggy_tools::vm::setup::SandboxTier) -> Value {
+    host::set_tier(data_dir, tier)
+}
+
+pub fn storage_report(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    host::storage_report(data_dir, resource_dir)
+}
+
+pub fn set_storage_policy(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    policy: draggy_tools::vm::storage::StoragePolicy,
+) -> Value {
+    host::set_storage_policy(data_dir, resource_dir, policy)
+}
+
+pub fn prune(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+    host::prune(data_dir, resource_dir)
+}
+
+pub fn remove_image(data_dir: &Path, resource_dir: Option<&Path>, file: &str) -> Value {
+    host::remove_image(data_dir, resource_dir, file)
+}
+
+pub async fn reset_disk(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    key: &str,
+    remove: bool,
+) -> Value {
+    host::reset_disk(data_dir, resource_dir, key, remove).await
 }
 
 /// Boots the project's VM ahead of its first command.
@@ -409,7 +737,7 @@ pub async fn prepare(
     host::prepare(data_dir, resource_dir, root, network).await
 }
 
-pub use host::{VmRun, cancel, cancel_all, run, stop_all};
+pub use host::{VmAppInstall, VmRun, cancel, cancel_all, forget, install_app, run, stop_all};
 
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,7 @@
 //! Handlers for the storage channels: chats, workspaces, key-value settings, metrics, checkpoints and
 //! first-run setup. They answer in the Electron-era shapes, since the renderer is unchanged.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace};
@@ -599,10 +599,44 @@ async fn workspace_save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
-    with_storage(&app, "workspace", closed(), move |storage| {
-        Ok(json!({ "success": true, "deleted": storage.delete_workspace(&id)? }))
+    let (unused, folder) = std::sync::mpsc::channel();
+    let result = with_storage(&app, "workspace", closed(), move |storage| {
+        let root = storage
+            .get_workspace(&id)?
+            .and_then(|found| found.root_path);
+        let others: Vec<Option<String>> = storage
+            .list_workspaces()?
+            .into_iter()
+            .filter(|other| other.id != id)
+            .map(|other| other.root_path)
+            .collect();
+        // Last, so an error before it leaves the project and its sandbox as they were.
+        let deleted = storage.delete_workspace(&id)?;
+        if let Some(folder) = unused_folder(root, &others) {
+            let _ = unused.send(folder);
+        }
+        Ok(json!({ "success": true, "deleted": deleted }))
     })
-    .await
+    .await?;
+    if let Ok(folder) = folder.try_recv() {
+        let data_dir = app.state::<AppState>().storage.data_dir().to_path_buf();
+        let resources = app.path().resource_dir().ok();
+        crate::terminals::vm::forget(&data_dir, resources.as_deref(), &folder).await;
+    }
+    Ok(result)
+}
+
+/// The folder whose sandbox goes with a removed project, unless another project uses it. Folders are compared as the
+/// folders they name, so `/a/b/` and a link to `/a/b` are `/a/b`.
+fn unused_folder(root: Option<String>, others: &[Option<String>]) -> Option<PathBuf> {
+    let root = PathBuf::from(root.filter(|root| !root.is_empty())?);
+    let folder = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mine = folder(&root);
+    let shared = others
+        .iter()
+        .flatten()
+        .any(|other| folder(Path::new(other)) == mine);
+    (!shared).then_some(root)
 }
 
 async fn workspace_pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -699,6 +733,38 @@ async fn onboarding_reset(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_another_project_names_differently_keeps_its_sandbox() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).expect("mkdir");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&folder, &link).expect("symlink");
+        let root = folder.to_string_lossy().into_owned();
+        let other = |path: String| vec![None, Some(path)];
+        assert_eq!(
+            unused_folder(Some(root.clone()), &other(format!("{root}/"))),
+            None
+        );
+        assert_eq!(
+            unused_folder(
+                Some(root.clone()),
+                &other(link.to_string_lossy().into_owned())
+            ),
+            None
+        );
+        assert_eq!(
+            unused_folder(
+                Some(root.clone()),
+                &other(dir.path().join("elsewhere").to_string_lossy().into_owned())
+            ),
+            Some(folder)
+        );
+        assert_eq!(unused_folder(Some(String::new()), &[]), None);
+        assert_eq!(unused_folder(None, &[]), None);
+    }
 
     #[test]
     fn js_string_follows_javascript() {

@@ -27,12 +27,15 @@ const MAX_FRAME: u32 = 16 << 20;
 /// Larger frames from the guest mean a broken peer, not output: the agent sends reads of at most 64 KiB.
 const MAX_GUEST_FRAME: u32 = 64 << 10;
 
-/// What the agent runs: `argv` in `cwd` with exactly `env` on top of its defaults.
+/// What the agent runs: `argv` in `cwd` with exactly `env` on top of its defaults, as the ordinary user unless `root`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub argv: Vec<String>,
     pub cwd: String,
     pub env: Vec<(String, String)>,
+    /// Sent only when true, so other requests read as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub root: bool,
 }
 
 /// How the command ended: an exit code, or the signal that killed it.
@@ -201,14 +204,20 @@ mod tests {
 
     #[test]
     fn the_request_json_matches_what_the_agent_reads() {
-        let request = Request {
+        let mut request = Request {
             argv: vec!["/bin/sh".into(), "-c".into(), "true".into()],
             cwd: "/mnt/project".into(),
             env: vec![("A".into(), "1".into())],
+            root: false,
         };
         assert_eq!(
             serde_json::to_string(&request).expect("serializes"),
             r#"{"argv":["/bin/sh","-c","true"],"cwd":"/mnt/project","env":[["A","1"]]}"#
+        );
+        request.root = true;
+        assert_eq!(
+            serde_json::to_string(&request).expect("serializes"),
+            r#"{"argv":["/bin/sh","-c","true"],"cwd":"/mnt/project","env":[["A","1"]],"root":true}"#
         );
     }
 }

@@ -183,6 +183,7 @@ export function Select({
   label,
   placeholder = "–",
   className = "w-full sm:w-52",
+  disabled = false,
 }: {
   value: string;
   options: SelectOption[];
@@ -191,6 +192,7 @@ export function Select({
   placeholder?: string;
   /** The width; settings rows keep the default. */
   className?: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -206,11 +208,12 @@ export function Select({
     <div className={`relative ${className}`} ref={boxRef}>
       <button
         type="button"
-        onClick={() => setOpen((current) => !current)}
+        disabled={disabled}
+        onClick={() => !disabled && setOpen((current) => !current)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={label}
-        className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+        className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span className="min-w-0 flex-1 truncate">{selected?.label || value || placeholder}</span>
         <Icon

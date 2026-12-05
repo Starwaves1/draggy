@@ -14,6 +14,7 @@ const UNAVAILABLE = {
   launcherBlocked: "sandboxUnavailableLauncherBlocked",
   noLibkrun: "sandboxUnavailableNoLibkrun",
   noZstd: "sandboxUnavailableNoZstd",
+  noMke2fs: "sandboxUnavailableNoMke2fs",
   noWsl: "sandboxUnavailableNoWsl",
   wslOld: "sandboxUnavailableWslOld",
   noVirtualization: "sandboxUnavailableNoVirtualization",

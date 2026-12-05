@@ -5,7 +5,8 @@ import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
 import { markForeground, unmarkForeground } from "../tasks/taskStore";
 import { appendAgentBlock, finishAgentBlock, startAgentBlock } from "../terminal/terminalBus";
-import { NO_SANDBOX, publishGitNotice } from "../app/sandbox";
+import { NO_SANDBOX, publishGitNotice, refreshSandbox } from "../app/sandbox";
+import { isValidDebianPackage, MAX_APT_PACKAGES, normalizeAppTargets, SANDBOX_PACKS } from "../app/sandboxCatalog";
 
 /** Commands in the project folder, the way a developer uses a terminal: git, gh, package managers,
  * tests and builds. Every call goes through the permission engine as a command. */
@@ -251,7 +252,156 @@ function sandboxOptions(mode: string | undefined, outside: boolean) {
   return { sandbox: true as const };
 }
 
+const requestSandboxApp: ToolSpec = {
+  name: "request_sandbox_app",
+  group: "shell",
+  description:
+    "Ask the user to install a missing app or package inside the command sandbox (for example LibreOffice, ffmpeg, pandoc, poppler-utils, or scientific Python libraries). Prefer a curated pack (office, data, documents, media, latex) when one covers what is needed; otherwise list Debian package names. The user always confirms before anything is downloaded.",
+  parameters: {
+    kind: {
+      type: "string",
+      description: 'Either "pack" for a curated bundle (office, data, documents, media, latex) or "apt" for Debian package names.',
+    },
+    target: {
+      type: "string",
+      description: 'Pack id (such as "office") or space- or comma-separated Debian package names (such as "pandoc poppler-utils").',
+    },
+    reason: {
+      type: "string",
+      description: "One line telling the user why this task needs the app.",
+    },
+  },
+  required: ["kind", "target", "reason"],
+  usage: '{"kind": "pack", "target": "office", "reason": "convert the report to PDF with LibreOffice"} → asks, then installs inside the sandbox',
+  annotations: {
+    executes: true,
+    readOnly: false,
+    readOnlyHint: false,
+    destructive: false,
+    destructiveHint: false,
+    idempotent: true,
+    idempotentHint: true,
+    openWorld: true,
+    openWorldHint: true,
+  },
+  available: (environment) => canRunCommands(environment) && environment.commandSandbox === "vm",
+  run: (args, ctx) => runSandboxAppInstall(args, ctx),
+};
+
+async function runSandboxAppInstall(
+  args: Record<string, unknown>,
+  ctx: Parameters<ToolSpec["run"]>[1],
+): Promise<string | ToolOutcome> {
+  const kind = args.kind === "pack" ? "pack" : args.kind === "apt" ? "apt" : null;
+  if (!kind) {
+    return toolFailed('TOOL RESULT (request_sandbox_app): kind must be "pack" or "apt".');
+  }
+  const targets = normalizeAppTargets(args.target ?? args.targets);
+  if (targets.length === 0) {
+    return toolFailed("TOOL RESULT (request_sandbox_app): Provide at least one pack id or Debian package name.");
+  }
+  if (kind === "pack") {
+    const id = targets[0].toLowerCase();
+    if (!SANDBOX_PACKS.some((pack) => pack.id === id)) {
+      return toolFailed(
+        `TOOL RESULT (request_sandbox_app): Unknown pack "${targets[0]}". Available packs: ${SANDBOX_PACKS.map((p) => p.id).join(", ")}.`,
+      );
+    }
+  } else {
+    if (targets.length > MAX_APT_PACKAGES) {
+      return toolFailed(`TOOL RESULT (request_sandbox_app): At most ${MAX_APT_PACKAGES} packages may be requested at once.`);
+    }
+    const invalid = targets.find((name) => !isValidDebianPackage(name));
+    if (invalid) {
+      return toolFailed(`TOOL RESULT (request_sandbox_app): Invalid Debian package name "${invalid}".`);
+    }
+  }
+
+  const scope = args.__approvedScope === "default" ? "default" : "project";
+  const label = kind === "pack" ? targets[0].toLowerCase() : targets.join(", ");
+  const stepId = ctx.newId();
+  const runId = `${ctx.chatId ?? "turn"}-${stepId}`;
+  const sandboxApi = window.draggy?.sandbox;
+
+  ctx.pushStep({
+    id: stepId,
+    type: "command",
+    content: `${ctx.t("sandboxInstallingApp")} \`${label}\``,
+    isComplete: false,
+    fileContent: label,
+    runId,
+  });
+
+  if (!sandboxApi?.installApp || !ctx.workspaceId) {
+    ctx.patchStep(stepId, { isComplete: true, type: "error" });
+    ctx.syncSteps();
+    return toolFailed("TOOL RESULT (request_sandbox_app): Sandbox app installation is not available here.");
+  }
+
+  const stop = () => void window.draggy?.commands?.cancel(runId);
+  ctx.signal.addEventListener("abort", stop, { once: true });
+  let live = "";
+  let redraw: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = window.draggy?.commands?.onOutput?.((event) => {
+    if (event.runId !== runId) return;
+    live = (live + event.chunk).slice(-LIVE_OUTPUT_CHARS);
+    ctx.patchStep(stepId, { stdout: live });
+    redraw ??= setTimeout(() => {
+      redraw = undefined;
+      ctx.syncSteps();
+    }, 150);
+  });
+
+  const result = await sandboxApi
+    .installApp(ctx.workspaceId, {
+      runId,
+      chatId: ctx.chatId,
+      chatFolder: Boolean(ctx.environment?.chatFolder),
+      vmNetwork: ctx.settings?.sandboxNetwork === true,
+      kind,
+      targets: kind === "pack" ? [targets[0].toLowerCase()] : targets,
+      scope,
+    })
+    .finally(() => {
+      ctx.signal.removeEventListener("abort", stop);
+      unsubscribe?.();
+      clearTimeout(redraw);
+    });
+
+  publishGitNotice(ctx.workspaceId, result.gitNotice);
+  if (result.updatedDefaultTier) {
+    void refreshSandbox();
+  }
+
+  if (!result.success) {
+    ctx.patchStep(stepId, {
+      isComplete: true,
+      type: "error",
+      failed: true,
+      content: `${ctx.t("sandboxInstallAppFailed")} \`${label}\`: ${result.error ?? ""}`,
+      stdout: result.output ?? live,
+    });
+    ctx.syncSteps();
+    return toolFailed(
+      `TOOL RESULT (request_sandbox_app): Could not install ${label}. ${result.error ?? ""}\n\n${result.output ?? ""}`.trim(),
+    );
+  }
+
+  ctx.patchStep(stepId, {
+    isComplete: true,
+    content: `${ctx.t("sandboxInstalledApp")} \`${label}\``,
+    stdout: result.output ?? live,
+  });
+  ctx.syncSteps();
+
+  const pkgs = result.packages?.join(", ") ?? label;
+  const tierNote = result.updatedDefaultTier ? ` Default sandbox tier updated to ${result.updatedDefaultTier}.` : "";
+  return toolOk(
+    `TOOL RESULT (request_sandbox_app): Installed ${pkgs} in this project's sandbox.${tierNote}`,
+  );
+}
+
 export function registerCommandTools(): void {
-  registerTools([runCommand, requestOutsideSandbox, runAsAdmin]);
+  registerTools([runCommand, requestOutsideSandbox, requestSandboxApp, runAsAdmin]);
   registerTaskTools();
 }

@@ -9,8 +9,11 @@ use std::time::Duration;
 use super::VmConfig;
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-pub use super::setup::{Download, Status, Unavailable};
-use super::setup::{ImageKind, fetch_checked, pinned};
+pub use super::setup::{Download, SandboxTier, Status, Unavailable};
+use super::setup::{
+    ImageKind, check_free_space, fetch_checked, pinned, pinned_for_tier, save_selected_tier,
+    saved_tier, selected_tier,
+};
 use super::wslc::{self, WslcConfig, WslcSandbox};
 use crate::spawn;
 
@@ -46,8 +49,8 @@ pub struct Setup {
     wsl: PathBuf,
     /// System32, for the inbox `wsl.exe` that installs WSL and the tools the checks run.
     system: PathBuf,
-    /// The pinned tarball, or for tests another file.
-    pin: Option<Download>,
+    /// Test-only tarball override set by `with_download`.
+    pin_override: Option<Download>,
     status: Mutex<Option<Status>>,
     /// Held by an install: a second one, as after a page reload, waits and then finds the image imported.
     installing: tokio::sync::Mutex<()>,
@@ -64,7 +67,7 @@ impl Setup {
             dir,
             wsl,
             system,
-            pin: pinned(ImageKind::Tarball),
+            pin_override: None,
             status: Mutex::new(None),
             installing: tokio::sync::Mutex::new(()),
         }
@@ -90,14 +93,35 @@ impl Setup {
         self.dir.join(REQUESTED)
     }
 
+    fn sandbox_root(&self) -> &Path {
+        self.dir.parent().unwrap_or(&self.dir)
+    }
+
+    /// Currently chosen preinstalled app tier.
+    pub fn tier(&self) -> SandboxTier {
+        selected_tier(self.sandbox_root())
+    }
+
+    /// Saves the chosen preinstalled app tier without touching the network.
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        save_selected_tier(self.sandbox_root(), tier)
+    }
+
     /// The image tarball for this machine's architecture, unless none is pinned for it.
     pub fn download(&self) -> Option<Download> {
-        self.pin.clone()
+        if let Some(pin) = &self.pin_override {
+            return Some(pin.clone());
+        }
+        pinned_for_tier(self.tier(), ImageKind::Tarball).or_else(|| pinned(ImageKind::Tarball))
+    }
+
+    pub fn active_image_file(&self) -> Option<String> {
+        self.download().map(|image| image.file)
     }
 
     /// For tests: a file of their own stands in for the pinned tarball.
     pub fn with_download(mut self, download: Download) -> Self {
-        self.pin = Some(download);
+        self.pin_override = Some(download);
         self
     }
 
@@ -164,9 +188,29 @@ impl Setup {
             Ok(output) if wslc::boot_failed(&output.text) => self.failed(output.text).await,
             // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
             Ok(output) => match self.has_image(&image).await {
-                Some(false) => Status::Missing {
-                    bytes: download.size,
-                },
+                Some(false) => {
+                    // Existing Minimal-only installs without `tier.json` must stay Ready on Minimal
+                    // even after Standard becomes the default tier for fresh installs.
+                    if self.pin_override.is_none()
+                        && saved_tier(self.sandbox_root()).is_none()
+                        && self.tier() != SandboxTier::Minimal
+                        && let Some(min_dl) =
+                            pinned_for_tier(SandboxTier::Minimal, ImageKind::Tarball)
+                        && let Some(stem) = min_dl.file.strip_suffix(".tar.zst")
+                    {
+                        let min_image = format!(
+                            "draggy-sandbox:{}",
+                            stem.strip_prefix("draggy-sandbox-").unwrap_or(stem)
+                        );
+                        if self.has_image(&min_image).await == Some(true) {
+                            let _ = self.set_tier(SandboxTier::Minimal);
+                            return Status::Ready;
+                        }
+                    }
+                    Status::Missing {
+                        bytes: download.size,
+                    }
+                }
                 _ => self.failed(output.text).await,
             },
             Err(error) => self.failed(error).await,
@@ -299,6 +343,7 @@ impl Setup {
         let (Some(download), Some(image)) = (self.download(), self.image()) else {
             return Err("The sandbox does not run on this processor.".into());
         };
+        check_free_space(&self.dir, download.size)?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         let part = fetch_checked(&self.dir, &fetch, &download).await?;
         let tarball = self.dir.join(&download.file);
@@ -323,6 +368,88 @@ impl Setup {
         let _ = std::fs::remove_file(self.requested());
         tracing::info!(target: "tools.vm", "sandbox installed");
         Ok(())
+    }
+
+    /// Tier of the image actually installed in WSL when ready, or `None` otherwise.
+    pub async fn installed_tier(&self) -> Option<SandboxTier> {
+        if self.status().await == Status::Ready {
+            let file = self.active_image_file()?;
+            Some(super::setup::tier_from_filename(&file))
+        } else {
+            None
+        }
+    }
+
+    /// Downloads and imports `tier`'s pinned image into WSL (if missing) and saves `tier.json` only on success.
+    pub async fn stage_tier_default<F, Fut>(
+        &self,
+        tier: SandboxTier,
+        fetch: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        self.install_tier(tier, fetch).await
+    }
+
+    /// Installs `tier`'s pinned image into WSL and saves `tier.json` only after the import succeeds (B2).
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        let download = pinned_for_tier(tier, ImageKind::Tarball).ok_or_else(|| {
+            format!(
+                "The {} sandbox image is not published yet. Install Minimal and add apps on demand.",
+                tier.as_str()
+            )
+        })?;
+        let stem = download
+            .file
+            .strip_suffix(".tar.zst")
+            .ok_or("Invalid sandbox tarball filename.")?;
+        let image = format!(
+            "draggy-sandbox:{}",
+            stem.strip_prefix("draggy-sandbox-").unwrap_or(stem)
+        );
+        self.forget();
+        match self.status().await {
+            Status::Ready | Status::Missing { .. } => {}
+            Status::NeedsWsl { .. } => return Err("WSL is not installed yet.".into()),
+            Status::Unavailable { reason } => {
+                return Err(format!("The sandbox cannot start here ({reason:?})."));
+            }
+            Status::Failed { error } => return Err(error),
+        }
+        // If this exact pinned image is already imported in WSL, avoid re-downloading and re-importing over live containers.
+        if self.has_image(&image).await == Some(true) {
+            self.set_tier(tier)?;
+            self.forget();
+            return self.done();
+        }
+        check_free_space(&self.dir, download.size)?;
+        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        let part = fetch_checked(&self.dir, &fetch, &download).await?;
+        let tarball = self.dir.join(&download.file);
+        let result = match std::fs::rename(&part, &tarball) {
+            Ok(()) => {
+                let path = tarball.to_string_lossy();
+                self.wslc_call(&["import", &path, &image], IMPORT).await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(&tarball);
+        match result {
+            Ok(output) if output.success => {
+                self.set_tier(tier)?;
+                self.forget();
+                self.done()
+            }
+            Ok(output) => Err(format!("The image could not be imported: {}", output.text)),
+            Err(error) => Err(format!("The image could not be imported: {error}")),
+        }
     }
 
     /// Removes containers left by a Draggy process that is gone, such as one that crashed.
@@ -530,7 +657,11 @@ mod tests {
         let setup = Setup::with_dirs(PathBuf::new(), PathBuf::new(), PathBuf::new());
         let image = setup.image().expect("pinned");
         let file = setup.download().expect("pinned").file;
-        assert!(image.starts_with("draggy-sandbox:trixie-"), "{image}");
+        assert!(
+            image.starts_with("draggy-sandbox:trixie-")
+                || image.starts_with("draggy-sandbox:standard-trixie-"),
+            "{image}"
+        );
         assert!(file.ends_with(&format!("{}.tar.zst", &image["draggy-sandbox:".len()..])));
     }
 
@@ -809,6 +940,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         use sha2::Digest;
         Download {
             url: "https://example.invalid/draggy-sandbox-test-amd64.tar.zst".into(),
+            snapshot: "20261130T000000Z".into(),
             file: "draggy-sandbox-test-amd64.tar.zst".into(),
             size: body.len() as u64,
             sha256: hex::encode(sha2::Sha256::digest(body.as_bytes())),

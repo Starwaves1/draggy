@@ -301,6 +301,14 @@ export function decide(query: PermissionQuery): Verdict {
       : { decision: "deny", reason: PLAN_REFUSAL };
   }
 
+  // Installing software into the sandbox downloads from the network and always asks the user first.
+  if (tool === "request_sandbox_app") {
+    return {
+      decision: "ask",
+      reason: "Installing apps in the sandbox downloads packages, so the user confirms it first.",
+    };
+  }
+
   if (rules.some((rule) => rule.effect === "allow" && allows(rule, call))) {
     return { decision: "allow", reason: "The user allows this in the Permissions settings." };
   }

@@ -587,8 +587,10 @@ export interface SearchStep {
     tool: string;
     target?: string | null;
     reason: string;
-    /** "command" for a shell command, shown as the command itself. */
-    kind?: "command";
+    /** "command" for a shell command, "sandboxApp" for an on-demand sandbox app install. */
+    kind?: "command" | "sandboxApp";
+    /** Details shown on a sandbox app install approval card. */
+    appInstall?: SandboxAppApproval;
     /** For a command: what "always allow" would remember. Empty when it cannot be remembered. */
     allows?: string[];
   };
@@ -1518,17 +1520,112 @@ export interface ExchangeRates {
   rates: Record<string, number>;
 }
 
+export type SandboxTier = "minimal" | "standard" | "full";
+
+export interface SandboxTierInfo {
+  id: SandboxTier;
+  packages: string[];
+  /** Exact pinned download size in bytes when published, or `null` until the image is pinned. */
+  downloadBytes: number | null;
+  pinned: boolean;
+}
+
+export interface SandboxStoredImage {
+  tier: SandboxTier;
+  file: string;
+  diskBytes: number;
+  logicalBytes: number;
+  active: boolean;
+  removable: boolean;
+}
+
+export interface SandboxProjectDisk {
+  key: string;
+  projectPath: string | null;
+  diskBytes: number;
+  logicalBytes: number;
+  lastUsedMs: number;
+  inactiveDays: number;
+  missingProject: boolean;
+  expired: boolean;
+}
+
+export interface SandboxStoragePolicy {
+  retentionDays: number | null;
+  budgetBytes: number | null;
+}
+
+export interface SandboxStorageReport {
+  hostFreeBytes: number;
+  lowDiskWarn: boolean;
+  lowDiskBlock: boolean;
+  baseImages: SandboxStoredImage[];
+  projectDisks: SandboxProjectDisk[];
+  tempBytes: number;
+  totalSandboxBytes: number;
+  budgetBytes: number | null;
+  overBudget: boolean;
+  reclaimableBytes: number;
+  policy: SandboxStoragePolicy;
+}
+
+export interface SandboxPruneOutcome {
+  freedBytes: number;
+  removedTempFiles: number;
+  removedImages: number;
+  removedProjectDisks: number;
+}
+
+export interface SandboxPackInfo {
+  id: string;
+  packages: string[];
+  impliesTier: SandboxTier | null;
+}
+
+export interface SandboxAppApproval {
+  kind: "pack" | "apt";
+  targets: string[];
+  label: string;
+  packages: string[];
+  impliesTier?: SandboxTier | null;
+  canSetDefault: boolean;
+  reason?: string;
+}
+
+export interface SandboxAppInstallResult {
+  success: boolean;
+  status?: "installed" | "unavailable" | "insufficient_disk" | "failed";
+  packages?: string[];
+  label?: string;
+  scope?: "project" | "default";
+  updatedDefaultTier?: SandboxTier | null;
+  output?: string;
+  error?: string;
+  gitNotice?: SandboxGitNotice;
+}
+
+interface SandboxStatusMeta {
+  /** Tier of the image actually installed on disk (null when not installed). */
+  tier?: SandboxTier | null;
+  selectedTier?: SandboxTier;
+  tiers?: SandboxTierInfo[];
+  packs?: SandboxPackInfo[];
+  hostFreeBytes?: number;
+  lowDiskWarn?: boolean;
+  lowDiskBlock?: boolean;
+}
+
 /** Where the model's commands can run. `loading` until the main process answers; `macos` has no sandbox. */
 export type SandboxStatus =
-  | { state: "loading" }
+  | ({ state: "loading" } & SandboxStatusMeta)
   /** An Intel Mac, which has no sandbox. */
-  | { state: "macos" }
-  | { state: "ready" }
+  | ({ state: "macos" } & SandboxStatusMeta)
+  | ({ state: "ready" } & SandboxStatusMeta)
   /** `resume` on Windows: WSL's step ran, from the installer or the notice, and only the download is left. */
-  | { state: "missing"; bytes: number; resume?: boolean }
+  | ({ state: "missing"; bytes: number; resume?: boolean } & SandboxStatusMeta)
   /** Windows: WSL is missing or too old. The installer sets it up, and the notice's button runs the same step. */
-  | { state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number }
-  | {
+  | ({ state: "needsWsl"; reason: "noWsl" | "wslOld"; bytes: number } & SandboxStatusMeta)
+  | ({
       state: "unavailable";
       reason:
         | "arch"
@@ -1539,13 +1636,14 @@ export type SandboxStatus =
         | "launcherBlocked"
         | "noLibkrun"
         | "noZstd"
+        | "noMke2fs"
         | "noWsl"
         | "wslOld"
         | "noVirtualization"
         | "restartPending";
-    }
+    } & SandboxStatusMeta)
   /** Windows: WSL answered with an error none of the reasons explain. */
-  | { state: "failed"; error: string };
+  | ({ state: "failed"; error: string } & SandboxStatusMeta);
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -1676,6 +1774,8 @@ export interface AppSettings {
   autoUpdate?: boolean;
   /** Commands in the sandbox may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
+  /** Chosen preinstalled sandbox app tier (minimal, standard, full). */
+  sandboxTier?: SandboxTier;
   /** ISO code the costs are shown in. They are stored in US dollars either way. */
   displayCurrency?: string;
 }
@@ -2229,10 +2329,40 @@ declare global {
         status: () => Promise<SandboxStatus>;
         /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
         image: () => Promise<{ name: string; suite: string } | null>;
-        /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup. */
-        install: () => Promise<{ success: boolean; error?: string }>;
+        /** Downloads and sets up the VM (or switches to the chosen tier). Call it only after the user agreed. */
+        install: (options?: { tier?: SandboxTier }) => Promise<{ success: boolean; tier?: SandboxTier; error?: string }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
         installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }>;
+        /** Saves the preferred sandbox tier during Setup without downloading yet. */
+        setTier: (tier: SandboxTier) => Promise<{ success: boolean; tier?: SandboxTier; error?: string }>;
+        /** Real-block disk usage breakdown for base images, project sandboxes, and temp files. */
+        storage: () => Promise<SandboxStorageReport>;
+        /** Updates sandbox retention/budget policy and returns the refreshed report. */
+        storagePolicy: (
+          policy: SandboxStoragePolicy,
+        ) => Promise<{ success: boolean; policy?: SandboxStoragePolicy; report?: SandboxStorageReport; error?: string }>;
+        /** Sweeps expired orphaned project disks, unused base images, and stale temp files. */
+        prune: () => Promise<{ success: boolean; outcome?: SandboxPruneOutcome; report?: SandboxStorageReport; error?: string }>;
+        /** Deletes one unused base image by file name. */
+        removeImage: (file: string) => Promise<{ success: boolean; freedBytes?: number; report?: SandboxStorageReport; error?: string }>;
+        /** Resets or deletes one project's kept sandbox layer (never touching host project files). */
+        resetDisk: (
+          key: string,
+          remove?: boolean,
+        ) => Promise<{ success: boolean; freedBytes?: number; report?: SandboxStorageReport; error?: string }>;
+        /** Installs an approved curated pack or Debian package list inside the project's sandbox VM. */
+        installApp: (
+          workspaceId: string,
+          options: {
+            runId: string;
+            chatId?: string;
+            chatFolder?: boolean;
+            vmNetwork?: boolean;
+            kind: "pack" | "apt";
+            targets: string[];
+            scope: "project" | "default";
+          },
+        ) => Promise<SandboxAppInstallResult>;
         /** Boots the VM of the chat's folder ahead of its first command. */
         prepare: (
           workspaceId: string,

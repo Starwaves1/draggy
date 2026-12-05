@@ -4,7 +4,9 @@ import PermissionChoice from "../../settings/PermissionChoice";
 import { effortOptions, searchProviderOptions } from "../../settings/pages";
 import { allowedEfforts } from "../../ai/effort";
 import type { AppMode } from "../../app/modes";
-import type { AppSettings, SearchProvider } from "../../types";
+import { NO_SANDBOX, selectSandboxTier, useSandbox } from "../../app/sandbox";
+import { SANDBOX_TIERS, tierInfoFor } from "../../app/sandboxCatalog";
+import type { AppSettings, SandboxTier, SearchProvider } from "../../types";
 import { Icon } from "../../ui/icons/Icon";
 import { Checkbox } from "../../ui/Checkbox";
 import { fill } from "../text";
@@ -42,7 +44,30 @@ export default function Preferences({
   t: (key: string) => string;
 }) {
   const [more, setMore] = useState(false);
+  const { status: sandboxStatus } = useSandbox();
   const gb = (bytes: number) => formatBytes(bytes, language);
+  const showSandboxTiers = !NO_SANDBOX && sandboxStatus.state !== "macos";
+  const sandboxTiers = sandboxStatus.tiers && sandboxStatus.tiers.length > 0 ? sandboxStatus.tiers : SANDBOX_TIERS;
+  const pinnedSandboxTiers = sandboxTiers.filter((entry) => entry.pinned);
+  // Lucki (R16): Standard is preselected in setup once its image is pinned; fall back to the first pinned tier otherwise.
+  const preferredDefault: SandboxTier =
+    pinnedSandboxTiers.find((entry) => entry.id === "standard")?.id ??
+    pinnedSandboxTiers[0]?.id ??
+    "minimal";
+  const chosenTier: SandboxTier =
+    sandboxTiers.find((entry) => entry.id === (settings.sandboxTier ?? sandboxStatus.tier) && entry.pinned)?.id ??
+    preferredDefault;
+  const chosenTierInfo = tierInfoFor(chosenTier, sandboxTiers);
+  const tierName = (tier: SandboxTier) =>
+    t(tier === "full" ? "sandboxTierFull" : tier === "standard" ? "sandboxTierStandard" : "sandboxTierMinimal");
+  const sandboxTierFact =
+    sandboxStatus.lowDiskBlock && sandboxStatus.hostFreeBytes
+      ? t("sandboxDiskCritical").replace("{size}", gb(sandboxStatus.hostFreeBytes))
+      : sandboxStatus.lowDiskWarn && sandboxStatus.hostFreeBytes
+        ? t("sandboxDiskLow").replace("{size}", gb(sandboxStatus.hostFreeBytes))
+        : chosenTierInfo.downloadBytes !== null
+          ? t("sandboxTierSizeMeasured").replace("{download}", gb(chosenTierInfo.downloadBytes))
+          : undefined;
 
   const extraRow = (kind: ExtraKind, labelKey: string, hintKey: string) => {
     const offer = offers[kind];
@@ -109,6 +134,31 @@ export default function Preferences({
           />
         </Row>
       </Group>
+
+      {showSandboxTiers && (
+        <Group title={t("sandboxTitle")}>
+          <Row label={t("sandboxTier")} description={sandboxTierFact}>
+            <Select
+              label={t("sandboxTier")}
+              value={chosenTier}
+              disabled={sandboxStatus.lowDiskBlock === true || pinnedSandboxTiers.length <= 1}
+              options={sandboxTiers.map((entry) => ({
+                id: entry.id,
+                label:
+                  entry.pinned && entry.downloadBytes !== null
+                    ? `${tierName(entry.id)} (${gb(entry.downloadBytes)})`
+                    : `${tierName(entry.id)} (${t("sandboxTierNotPublished")})`,
+              }))}
+              onChange={(value) => {
+                const next = value as SandboxTier;
+                if (!tierInfoFor(next, sandboxTiers).pinned) return;
+                onUpdateSettings({ sandboxTier: next });
+                void selectSandboxTier(next);
+              }}
+            />
+          </Row>
+        </Group>
+      )}
 
       <Group title={t("onbExtrasTitle")}>
         {extraRow("voice", "onbExtraVoice", "onbExtraVoiceHint")}

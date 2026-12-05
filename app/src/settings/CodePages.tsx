@@ -9,11 +9,13 @@ import { roleChoices, useProviderGroups, withProviderModels } from "../providers
 import { effortOptions, webOptions } from "./pages";
 import { workspaceLabel } from "../workspaces";
 import type { ModelManager } from "./useModelManager";
-import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
+import { formatBytes } from "../formatBytes";
+import { SANDBOX_TIERS, tierInfoFor } from "../app/sandboxCatalog";
+import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, SandboxTier, Workspace, WorkspaceGrant } from "../types";
 import LintChecksSection from "./LintChecksSection";
 import type { ProjectLintConfig } from "../agent/lintLoop";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
-import { useSandbox } from "../app/sandbox";
+import { installSandbox, useSandbox } from "../app/sandbox";
 
 const NO_LIMIT = "none";
 
@@ -33,10 +35,11 @@ interface CodePreferencesProps {
   onUpdate: (patch: Partial<AppSettings>) => void;
   manager: ModelManager;
   chatModel: string;
+  onOpenStorage?: () => void;
   t: Translate;
 }
 
-export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t }: CodePreferencesProps) {
+export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, onOpenStorage, t }: CodePreferencesProps) {
   const providerGroups = useProviderGroups();
   // Provider models only: a Draggy model other than the turn's own never runs a child, see subagentModel.
   const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
@@ -127,7 +130,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         </Row>
       </Group>
 
-      <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
+      <SandboxGroup settings={settings} onUpdate={onUpdate} onOpenStorage={onOpenStorage} t={t} />
 
       <Group title={t("defaultPermission")}>
         <Block>
@@ -166,10 +169,34 @@ interface ProjectsPageProps {
   t: Translate;
 }
 
-/** Whether commands in the sandbox reach the public internet, through Draggy's proxy. An Intel Mac has no sandbox. */
-export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
-  const { status } = useSandbox();
+/** The sandbox network proxy, the preinstalled app tier and the link to storage. An Intel Mac has no sandbox. */
+export function SandboxGroup({
+  settings,
+  onUpdate,
+  onOpenStorage,
+  t,
+}: Pick<CodePreferencesProps, "settings" | "onUpdate" | "onOpenStorage" | "t">) {
+  const { status, installing, failure } = useSandbox();
+  const [pendingTier, setPendingTier] = useState<SandboxTier | null>(null);
   if (status.state === "loading" || status.state === "macos") return null;
+
+  const tiers = status.tiers && status.tiers.length > 0 ? status.tiers : SANDBOX_TIERS;
+  const activeTier: SandboxTier = status.tier ?? status.selectedTier ?? "minimal";
+  const activeInfo = tierInfoFor(activeTier, tiers);
+  const pendingInfo = pendingTier ? tierInfoFor(pendingTier, tiers) : null;
+  const fmt = (bytes: number) => formatBytes(bytes, settings.language);
+  const tierName = (tier: SandboxTier) =>
+    t(tier === "full" ? "sandboxTierFull" : tier === "standard" ? "sandboxTierStandard" : "sandboxTierMinimal");
+  const pinnedTiers = tiers.filter((entry) => entry.pinned);
+  const sizeDescription =
+    failure
+      ? `${t("sandboxSetupFailed")} ${failure}`
+      : installing
+        ? t("sandboxInstalling")
+        : activeInfo.downloadBytes !== null
+          ? t("sandboxTierSizeMeasured").replace("{download}", fmt(activeInfo.downloadBytes))
+          : undefined;
+
   return (
     <Group title={t("sandboxTitle")}>
       <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
@@ -179,6 +206,49 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
           label={t("sandboxNetwork")}
         />
       </Row>
+      <Row label={t("sandboxTier")} description={sizeDescription}>
+        <Select
+          label={t("sandboxTier")}
+          value={activeTier}
+          disabled={installing || status.lowDiskBlock === true || pinnedTiers.length <= 1}
+          options={tiers.map((entry) => ({
+            id: entry.id,
+            label:
+              entry.pinned && entry.downloadBytes !== null
+                ? `${tierName(entry.id)} (${fmt(entry.downloadBytes)})`
+                : `${tierName(entry.id)} (${t("sandboxTierNotPublished")})`,
+          }))}
+          onChange={(value) => {
+            const next = value as SandboxTier;
+            const info = tierInfoFor(next, tiers);
+            if (next !== activeTier && info.pinned) setPendingTier(next);
+          }}
+        />
+      </Row>
+      {onOpenStorage && (
+        <Row label={t("sandboxStorage")}>
+          <Button onClick={onOpenStorage}>{t("sandboxManageStorage")}</Button>
+        </Row>
+      )}
+      {pendingTier && pendingInfo && pendingInfo.downloadBytes !== null && (
+        <ConfirmDialog
+          title={t("sandboxSwitchTierTitle").replace("{tier}", tierName(pendingTier))}
+          body={t("sandboxSwitchTierBody")
+            .replace("{tier}", tierName(pendingTier))
+            .replace("{download}", fmt(pendingInfo.downloadBytes))}
+          confirmLabel={t("sandboxConfirmDownload")}
+          cancelLabel={t("cancel")}
+          tone="primary"
+          onCancel={() => setPendingTier(null)}
+          onConfirm={() => {
+            const chosen = pendingTier;
+            setPendingTier(null);
+            void installSandbox(chosen).then((ok) => {
+              if (ok) onUpdate({ sandboxTier: chosen });
+            });
+          }}
+        />
+      )}
     </Group>
   );
 }

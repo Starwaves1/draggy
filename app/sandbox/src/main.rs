@@ -11,10 +11,15 @@ fn main() {
     #[cfg(target_os = "linux")]
     if args.get(1).is_some_and(|flag| flag == "--krun") {
         let result = serde_json::from_str(args.get(2).map_or("", String::as_str))
-            .map_err(|error| format!("bad VM spec: {error}"))
+            .map_err(|error| krun::Failure::Other(format!("bad VM spec: {error}")))
             .and_then(|spec| krun::run(&spec));
-        if let Err(message) = result {
-            eprintln!("sandbox: {message}");
+        match result {
+            Err(krun::Failure::InUse) => {
+                eprintln!("sandbox: another VM has the root disk open");
+                std::process::exit(krun::IN_USE);
+            }
+            Err(krun::Failure::Other(message)) => eprintln!("sandbox: {message}"),
+            Ok(()) => {}
         }
         std::process::exit(65);
     }

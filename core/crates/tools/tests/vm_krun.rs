@@ -10,7 +10,7 @@ use draggy_tools::git::{Git, RepoState};
 use draggy_tools::spawn::{CancelToken, CaptureLimits, Stream};
 use draggy_tools::vm::git_guard::{GitGuard, Guarded, STATE_FILE};
 use draggy_tools::vm::krun::{KrunConfig, KrunSandbox};
-use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, VmConfig};
+use draggy_tools::vm::{ExecOutput, ExecRequest, OUTPUT_CHUNKS, Sandbox, SandboxError, VmConfig};
 use tokio::sync::mpsc;
 
 fn config(project: &Path, network: bool) -> Option<KrunConfig> {
@@ -29,6 +29,7 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         vm: VmConfig {
             project: project.to_path_buf(),
             network,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         },
@@ -37,6 +38,7 @@ fn config(project: &Path, network: bool) -> Option<KrunConfig> {
         root_disk,
         // Tests boot VMs in parallel from one image, so none may write it.
         root_read_only: true,
+        layer: None,
     })
 }
 
@@ -62,10 +64,20 @@ async fn boot(project: &Path, network: bool) -> Option<KrunSandbox> {
 }
 
 async fn run<S: Sandbox>(vm: &S, command: &str, cwd: &str) -> ExecOutput {
+    run_as(vm, command, cwd, false).await
+}
+
+/// `run` as root, as after the user's grant.
+async fn run_root<S: Sandbox>(vm: &S, command: &str) -> ExecOutput {
+    run_as(vm, command, "", true).await
+}
+
+async fn run_as<S: Sandbox>(vm: &S, command: &str, cwd: &str, root: bool) -> ExecOutput {
     let request = ExecRequest {
         command: command.into(),
         cwd: cwd.into(),
         env: vec![("GREETING".into(), "hi".into())],
+        root,
         ..ExecRequest::default()
     };
     vm.exec(&request, &CancelToken::new(), CaptureLimits::unbounded())
@@ -106,6 +118,42 @@ async fn a_write_in_the_project_lands_on_the_host() {
         .expect("the file is on the host");
     assert_eq!(written, "written\n");
     vm.stop().await;
+}
+
+#[tokio::test]
+async fn a_second_vm_on_a_writable_disk_is_refused_until_the_first_stops() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some(mut config) = config(project.path(), false) else {
+        return;
+    };
+    let disk = tempfile::NamedTempFile::new_in(env!("CARGO_TARGET_TMPDIR")).expect("disk file");
+    let copied = std::process::Command::new("cp")
+        .args(["--reflink=auto", "--sparse=always"])
+        .arg(&config.root_disk)
+        .arg(disk.path())
+        .status()
+        .expect("cp");
+    assert!(copied.success());
+    config.root_disk = disk.path().to_path_buf();
+    config.root_read_only = false;
+
+    let first = KrunSandbox::start(config.clone()).await.expect("boots");
+    let second = KrunSandbox::start(config.clone()).await;
+    assert!(
+        matches!(second, Err(SandboxError::InUse)),
+        "{:?}",
+        second.err()
+    );
+    assert_eq!(
+        code(&run(&first, "true", "").await),
+        Some(0),
+        "the first VM goes on"
+    );
+    first.stop().await;
+    let third = KrunSandbox::start(config)
+        .await
+        .expect("boots once the first is gone");
+    third.stop().await;
 }
 
 #[tokio::test]
@@ -855,28 +903,31 @@ async fn guest_root_cannot_unmount_or_get_under_the_git_folder() {
         return;
     };
     let unmount = syscall_script("l.umount2(b'/mnt/project/.git', 2)");
-    let output = run(&vm, &unmount, "").await;
+    let output = run_root(&vm, &unmount).await;
     assert_eq!(
         output.stdout.head, "Operation not permitted\n",
         "{output:?}"
     );
-    // In a new user namespace the copied mounts are locked to their parents.
-    let output = run(&vm, &format!("unshare -Urm {unmount}"), "").await;
-    assert_eq!(output.stdout.head, "Invalid argument\n", "{output:?}");
+    // User namespaces are off, so none can be made to unmount from.
+    let output = run_root(&vm, &format!("unshare -Urm {unmount}")).await;
+    assert!(
+        output.stderr.head.contains("No space left on device"),
+        "{output:?}"
+    );
     // A file handle opens a file without a path walk, so it would pass beneath the mount.
     let handle = "l.open_by_handle_at(os.open('.', 0), struct.pack('Ii', 8, 1) + bytes(8), 0)";
-    let output = run(&vm, &syscall_script(handle), "").await;
+    let output = run_root(&vm, &syscall_script(handle)).await;
     assert_eq!(
         output.stdout.head, "Operation not permitted\n",
         "{output:?}"
     );
     // Root may set core_pattern or uevent_helper, so programs the kernel starts must get no more than it has.
-    let output = run(&vm, "cat /proc/sys/kernel/usermodehelper/bset", "").await;
-    let own = run(&vm, "grep CapBnd /proc/self/status", "").await;
+    let output = run_root(&vm, "cat /proc/sys/kernel/usermodehelper/bset").await;
+    let own = run_root(&vm, "grep CapBnd /proc/self/status").await;
     assert_eq!(output.stdout.head, "2684618235\t0\n", "{output:?}");
     assert_eq!(own.stdout.head, "CapBnd:\t00000000a00405fb\n", "{own:?}");
     let raw = "python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)'";
-    let output = run(&vm, raw, "").await;
+    let output = run_root(&vm, raw).await;
     assert!(
         output.stderr.head.contains("Operation not permitted"),
         "{output:?}"
@@ -912,7 +963,7 @@ async fn guest_root_keeps_its_file_powers() {
     };
     let command = "mkdir /tmp/theirs && chown 1000:1000 /tmp/theirs && chmod 700 /tmp/theirs \
                    && echo x > /tmp/theirs/f && setpriv --reuid=1000 --regid=1000 --clear-groups id -u";
-    let output = run(&vm, command, "").await;
+    let output = run_root(&vm, command).await;
     assert_eq!(code(&output), Some(0), "{output:?}");
     assert_eq!(output.stdout.head, "1000\n");
     vm.stop().await;
@@ -1100,4 +1151,149 @@ async fn a_hook_the_guest_adds_to_a_nested_repository_is_reported_as_changed() {
     assert!(notice.planted.is_empty(), "{notice:?}");
     vm.stop().await;
     assert!(nested.join(".git/hooks/post-checkout").exists());
+}
+
+/// Live KVM proof (R16 + S1 + S2 + N4): on a network-off, non-root, kept-layer VM,
+/// `snapshot.debian.org` is refused before approval, non-mirror hosts/POST/CONNECT stay 403
+/// during the lease, the host-controlled root install (`root: true, cwd: "/"`) installs `jq`
+/// and updates `/etc/draggy-tools.json`, `jq` works as the ordinary user, the gate recloses
+/// after drop, and `jq` persists across a VM restart in the project's kept layer.
+#[tokio::test]
+#[ignore = "requires internet access to snapshot.debian.org plus DRAGGY_KRUN_* and mke2fs"]
+async fn scoped_app_install_on_network_off_kept_layer_vm_installs_jq_and_persists() {
+    use draggy_tools::vm::PROXY_ENV;
+    use draggy_tools::vm::apps::{APT_MIRROR_HOSTS, build_apt_install_command};
+    use draggy_tools::vm::proxy::ProxyGate;
+
+    let project = tempfile::tempdir().expect("project");
+    let Some(mut cfg) = config(project.path(), false) else {
+        return;
+    };
+    let layer_dir = tempfile::tempdir().expect("layer dir");
+    let layer_path = layer_dir.path().join("layer.ext4");
+    let mke2fs = ["/usr/sbin/mke2fs", "/sbin/mke2fs", "mke2fs"]
+        .into_iter()
+        .find(|bin| std::path::Path::new(bin).is_file())
+        .unwrap_or("mke2fs");
+    let status = std::process::Command::new(mke2fs)
+        .args(["-q", "-t", "ext4", "-F"])
+        .arg(&layer_path)
+        .arg("512M")
+        .status()
+        .expect("runs mke2fs");
+    assert!(status.success(), "mke2fs failed: {status:?}");
+
+    let gate = ProxyGate::deny_all();
+    cfg.vm.proxy_gate = Some(gate.clone());
+    cfg.root_read_only = true;
+    cfg.layer = Some(layer_path.clone());
+
+    let vm = KrunSandbox::start(cfg.clone())
+        .await
+        .expect("network-off kept-layer VM boots");
+
+    // 0. Ordinary user runs non-root.
+    let who = run(&vm, "id -u", "").await;
+    assert_eq!(code(&who), Some(0), "{who:?}");
+    assert_ne!(
+        who.stdout.head.trim(),
+        "0",
+        "ordinary user must not be root"
+    );
+
+    // 1. Before approval, DenyAll refuses snapshot.debian.org with 403.
+    let probe = r#"python3 -c '
+import urllib.request, urllib.error
+req = urllib.request.Request("http://snapshot.debian.org/")
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://127.0.0.1:3128"}))
+try:
+    print(opener.open(req, timeout=15).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+'"#;
+    let before = run(&vm, probe, "").await;
+    assert_eq!(
+        before.stdout.head.trim(),
+        "403",
+        "before install: {before:?}"
+    );
+
+    // 2. Open scoped lease for APT_MIRROR_HOSTS: non-mirror/POST/CONNECT stay 403 while apt installs jq as root in `/`.
+    let lease = gate.allow_hosts(&APT_MIRROR_HOSTS);
+    let allowlist_check = r#"python3 -c '
+import socket, urllib.request, urllib.error
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": "http://127.0.0.1:3128"}))
+def status(url, method="GET"):
+    req = urllib.request.Request(url, method=method)
+    try:
+        return opener.open(req, timeout=15).status
+    except urllib.error.HTTPError as e:
+        return e.code
+s = socket.create_connection(("127.0.0.1", 3128), timeout=10)
+s.sendall(b"CONNECT snapshot.debian.org:443 HTTP/1.1\r\nHost: snapshot.debian.org:443\r\n\r\n")
+buf = b""
+while b"\r\n" not in buf:
+    chunk = s.recv(64)
+    if not chunk:
+        break
+    buf += chunk
+conn_line = buf.decode("latin1").splitlines()[0]
+s.close()
+print(status("http://example.com/"), status("http://deb.debian.org/"), status("http://snapshot.debian.org/", "POST"), conn_line.split()[1])
+'"#;
+    let during = run(&vm, allowlist_check, "").await;
+    assert_eq!(
+        during.stdout.head.trim(),
+        "403 403 403 403",
+        "non-mirror/CONNECT/POST must stay blocked during lease: {during:?}"
+    );
+    let install_cmd = build_apt_install_command(&["jq".into()]).expect("valid package");
+    let install_req = ExecRequest {
+        command: install_cmd,
+        cwd: "/".into(),
+        env: PROXY_ENV
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        root: true,
+        output: None,
+    };
+    let installed = vm
+        .exec(
+            &install_req,
+            &CancelToken::new(),
+            CaptureLimits::unbounded(),
+        )
+        .await
+        .expect("install completes");
+    drop(lease);
+    assert_eq!(
+        code(&installed),
+        Some(0),
+        "apt install jq failed: stdout={:?} stderr={:?}",
+        installed.stdout,
+        installed.stderr
+    );
+
+    // 3. Ordinary user sees jq and /etc/draggy-tools.json.
+    let ver = run(&vm, "jq --version", "").await;
+    assert_eq!(code(&ver), Some(0), "{ver:?}");
+    assert!(ver.stdout.head.trim().starts_with("jq-"), "{ver:?}");
+    let manifest = run(&vm, "cat /etc/draggy-tools.json", "").await;
+    assert_eq!(code(&manifest), Some(0), "{manifest:?}");
+    assert!(manifest.stdout.head.contains("\"jq\""), "{manifest:?}");
+
+    // 4. After lease drops, snapshot.debian.org is 403 again.
+    let after = run(&vm, probe, "").await;
+    assert_eq!(after.stdout.head.trim(), "403", "after install: {after:?}");
+    vm.stop().await;
+
+    // 5. Boot a second VM on the same kept layer: jq persists without reinstalling.
+    let vm2 = KrunSandbox::start(cfg)
+        .await
+        .expect("second VM boots on kept layer");
+    let ver2 = run(&vm2, "jq --version", "").await;
+    assert_eq!(code(&ver2), Some(0), "jq persisted in kept layer: {ver2:?}");
+    assert!(ver2.stdout.head.trim().starts_with("jq-"), "{ver2:?}");
+    vm2.stop().await;
 }

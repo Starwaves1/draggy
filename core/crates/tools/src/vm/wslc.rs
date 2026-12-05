@@ -85,7 +85,8 @@ pub struct WslcSandbox {
     name: String,
     runs: AtomicU32,
     stopped: bool,
-    /// Keeps the relay running while the network is on.
+    network: bool,
+    /// Keeps the relay running while the network is on or a scoped proxy gate is attached.
     relay: Option<JoinHandle<()>>,
     relay_pid: Arc<AtomicU32>,
     /// Holds a worktree's pointer copy while the container has it mounted.
@@ -120,28 +121,39 @@ impl Sandbox for WslcSandbox {
         };
         let args = start_args(&name, &config, &volumes)?;
         let _one_at_a_time = STARTING.lock().await;
+        // Until `Self` owns the name, a boot dropped by Stop or a time limit removes what `wslc run` may have started.
+        let mut started = RunGuard {
+            args: Some(remove_args(&name)),
+        };
         let output = call(WSLC.as_path(), &args, ANSWER)
             .await
             .map_err(SandboxError::Boot)?;
         if !output.status.success() {
             // A failed `wslc run` can still leave the container running.
+            started.args = None;
             let _ = spawn::exec_hidden(WSLC.as_path(), &remove_args(&name), |_| {}).await;
             return Err(SandboxError::Boot(failure(&output.stderr)));
         }
+        started.args = None;
         let mut sandbox = Self {
             name,
             runs: AtomicU32::new(0),
             stopped: false,
+            network: config.vm.network,
             relay: None,
             relay_pid: Arc::new(AtomicU32::new(0)),
             _pointer: pointer,
         };
-        if config.vm.network {
+        if config.vm.network || config.vm.proxy_gate.is_some() {
             let relay = start_relay(&sandbox.name)
                 .await
                 .map_err(|error| SandboxError::Boot(format!("the network relay: {error}")))?;
             let (name, pid) = (sandbox.name.clone(), sandbox.relay_pid.clone());
-            sandbox.relay = Some(tokio::spawn(keep_relay(relay, name, pid)));
+            let policy = match config.vm.proxy_gate.clone() {
+                Some(gate) if !config.vm.network => Policy::with_gate(gate),
+                _ => Policy::default(),
+            };
+            sandbox.relay = Some(tokio::spawn(keep_relay(relay, name, pid, policy)));
         }
         Ok(sandbox)
     }
@@ -152,7 +164,7 @@ impl Sandbox for WslcSandbox {
         cancel: &CancelToken,
         limits: CaptureLimits,
     ) -> Result<ExecOutput, SandboxError> {
-        let guest = with_proxy(guest_request(request)?, self.relay.is_some());
+        let guest = with_proxy(guest_request(request)?, self.network);
         let run = self.runs.fetch_add(1, Ordering::Relaxed).to_string();
         let args = exec_args(&self.name, &guest, &run);
         let mut child = spawn::spawn_hidden_with_input(WSLC.as_path(), &args, |_| {})
@@ -266,7 +278,8 @@ impl Drop for HostDir {
     }
 }
 
-/// Kills the run in the container unless disarmed, for an exec future dropped before it ended, as by a timeout.
+/// Runs `wslc` with `args` unless disarmed: kills a run whose exec future was dropped, as by a timeout, or removes a
+/// container whose start was dropped.
 struct RunGuard {
     args: Option<Vec<String>>,
 }
@@ -300,9 +313,8 @@ async fn start_relay(name: &str) -> io::Result<Child> {
 }
 
 /// Serves connections until the sandbox stops, starting the relay again whenever it exits.
-async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
+async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>, policy: Policy) {
     // One policy for the sandbox's life, since each holds a connection budget.
-    let policy = Policy::default();
     loop {
         pid.store(child.id().unwrap_or(0), Ordering::Relaxed);
         if let (Some(from), Some(to)) = (child.stdout.take(), child.stdin.take()) {
@@ -618,6 +630,7 @@ mod tests {
             vm: VmConfig {
                 project: PathBuf::from(r"C:\Users\me\my project"),
                 network,
+                proxy_gate: None,
                 vcpus: 2,
                 ram_mib: 1024,
             },
@@ -768,6 +781,7 @@ mod tests {
             argv: vec![],
             cwd: "/mnt/project/src".into(),
             env: vec![("A".into(), "1 2".into())],
+            root: false,
         };
         let args = exec_args("box", &request, "7");
         assert_eq!(after(&args, "--workdir"), ["/mnt/project/src"]);
@@ -784,6 +798,7 @@ mod tests {
             argv: vec![],
             cwd: GUEST_PROJECT.into(),
             env: vec![("HTTP_PROXY".into(), "mine".into())],
+            root: false,
         };
         assert_eq!(with_proxy(request(), false).env, request().env);
         let env = with_proxy(request(), true).env;

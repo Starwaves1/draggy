@@ -10,7 +10,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::task::{JoinHandle, JoinSet};
 
 use super::git_guard;
-use super::launch::{VmDir, accept, drain, git_mounts, write_new};
+use super::launch::{VmDir, accept, drain, git_mounts, guest_user, write_new};
+use super::proxy::Policy;
 use super::{
     ExecOutput, ExecRequest, PROXY_ENV, Sandbox, SandboxError, VmConfig, guest_request, wire,
 };
@@ -66,14 +67,18 @@ impl Sandbox for VzSandbox {
         let mut proxy = JoinSet::new();
         let mut proxy_spec = serde_json::Value::Null;
         let mut proxy_port = 0;
-        if config.vm.network {
+        if config.vm.network || config.vm.proxy_gate.is_some() {
             let path = dir.0.join("proxy.sock");
-            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?));
+            let policy = match config.vm.proxy_gate.clone() {
+                Some(gate) if !config.vm.network => Policy::with_gate(gate),
+                _ => Policy::default(),
+            };
+            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?, policy));
             proxy_spec = serde_json::json!({"port": PROXY_PORT, "socket": path});
             proxy_port = PROXY_PORT;
         }
         // What Linux passes the agent on its command line; pid1.py in the guest reads it from the share.
-        let mut agent_args = vec![AGENT_PORT.to_string(), proxy_port.to_string()];
+        let mut agent_args = vec![AGENT_PORT.to_string(), proxy_port.to_string(), guest_user()];
         if let Some(git) = &git {
             let project = config.vm.project.canonicalize().map_err(boot)?;
             agent_args.extend(git_mounts(git, &project, &agent_dir).map_err(boot)?);
@@ -204,6 +209,7 @@ mod tests {
             vm: VmConfig {
                 project: dir.path().into(),
                 network: false,
+                proxy_gate: None,
                 vcpus: 1,
                 ram_mib: 512,
             },
@@ -235,6 +241,7 @@ mod tests {
             vm: VmConfig {
                 project,
                 network: true,
+                proxy_gate: None,
                 vcpus: 1,
                 ram_mib: 512,
             },
@@ -247,6 +254,9 @@ mod tests {
         let _ = VzSandbox::start(config).await.err().expect("no VM");
         let args: Vec<String> =
             serde_json::from_str(&std::fs::read_to_string(&copy).expect("copied")).expect("JSON");
-        assert_eq!(args, ["1100", "1101", "git:/mnt/project/.git"]);
+        assert_eq!(
+            args,
+            ["1100", "1101", &guest_user(), "git:/mnt/project/.git"]
+        );
     }
 }

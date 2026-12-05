@@ -1,6 +1,6 @@
 import type { TrackedImage } from "../images/imageTracker";
 import type { TrackedVideo } from "./video";
-import type { AppSettings, PermissionMode, SearchStep, UserQuestion, UserReply } from "../types";
+import type { AppSettings, PermissionMode, SandboxTier, SearchStep, UserQuestion, UserReply } from "../types";
 import type { ToolAnnotations } from "../agent/permissions";
 import type { PlanItem } from "../plan/plan";
 import { logRendererEvent } from "../logger";
@@ -60,6 +60,8 @@ export interface ToolEnvironment {
   commandSandbox?: CommandSandbox;
   /** Whether the VM gets the network through the proxy, as the setting says. */
   sandboxNetwork?: boolean;
+  /** Preinstalled app tier in the sandbox VM, when known. */
+  sandboxTier?: SandboxTier;
   /** Whether the image engine and an image model are both installed. */
   imageReady?: boolean;
   /** Whether the chat model can read pictures, which is what lets it look at one of the chat's images. */

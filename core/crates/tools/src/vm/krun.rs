@@ -10,7 +10,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
 use super::git_guard;
-use super::launch::{VmDir, accept, drain, git_mounts};
+use super::launch::{VmDir, accept, drain, git_mounts, guest_user};
+use super::proxy::Policy;
 use super::{
     ExecOutput, ExecRequest, PROXY_ENV, Sandbox, SandboxError, VmConfig, guest_request, wire,
 };
@@ -19,7 +20,10 @@ use crate::spawn::{self, CancelToken, CaptureLimits, Child};
 const AGENT_PORT: u32 = 1100;
 /// The guest's relay connects here, and libkrun carries each connection to the host's proxy socket.
 const PROXY_PORT: u32 = 1101;
-const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
+/// A kept disk replays its journal after a crash: up to 17 s was measured on a busy host, so this leaves room.
+const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
+/// The launcher's exit code when another VM holds the root disk's lock (`IN_USE` in app/sandbox/src/krun.rs).
+const IN_USE_EXIT: i32 = 75;
 /// Mounts the agent's share and runs it. It goes on the kernel command line, so it stays one short line.
 const BOOTSTRAP: &str = "import ctypes,os;l=ctypes.CDLL(None);l.mount(b'tmpfs',b'/mnt',b'tmpfs',0,0);os.mkdir('/mnt/agent');l.mount(b'agent',b'/mnt/agent',b'virtiofs',0,0);exec(open('/mnt/agent/agent.py').read())";
 
@@ -34,6 +38,9 @@ pub struct KrunConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
+    /// The writable layer over a read-only root, attached as the second disk. The guest's commands run in the root
+    /// with the layer on top; nothing in the layer runs before they lose their rights.
+    pub layer: Option<PathBuf>,
 }
 
 impl AsRef<VmConfig> for KrunConfig {
@@ -64,9 +71,13 @@ impl Sandbox for KrunSandbox {
         let mut proxy = JoinSet::new();
         let mut proxy_spec = serde_json::Value::Null;
         let mut proxy_port = 0;
-        if config.vm.network {
+        if config.vm.network || config.vm.proxy_gate.is_some() {
             let path = dir.0.join("proxy.sock");
-            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?));
+            let policy = match config.vm.proxy_gate.clone() {
+                Some(gate) if !config.vm.network => Policy::with_gate(gate),
+                _ => Policy::default(),
+            };
+            proxy.spawn(accept(UnixListener::bind(&path).map_err(boot)?, policy));
             proxy_spec = serde_json::json!({"port": PROXY_PORT, "socket": path});
             proxy_port = PROXY_PORT;
         }
@@ -75,6 +86,7 @@ impl Sandbox for KrunSandbox {
             BOOTSTRAP.into(),
             AGENT_PORT.to_string(),
             proxy_port.to_string(),
+            guest_user(),
         ];
         if let Some(git) = &git {
             let project = config.vm.project.canonicalize().map_err(boot)?;
@@ -84,6 +96,7 @@ impl Sandbox for KrunSandbox {
             "lib_dir": config.lib_dir,
             "root_disk": config.root_disk,
             "root_read_only": config.root_read_only,
+            "layer": config.layer,
             "vcpus": config.vm.vcpus,
             "ram_mib": config.vm.ram_mib,
             "project": config.vm.project,
@@ -113,6 +126,9 @@ impl Sandbox for KrunSandbox {
         let started = Instant::now();
         while started.elapsed() < BOOT_TIMEOUT {
             if let Ok(Some(status)) = vm.child.try_wait() {
+                if status.code() == Some(IN_USE_EXIT) {
+                    return Err(SandboxError::InUse);
+                }
                 // The exit can be seen before the drain has read the launcher's last message.
                 for task in drained {
                     let _ = task.await;
@@ -209,6 +225,7 @@ mod tests {
             vm: VmConfig {
                 project: dir.path().into(),
                 network: false,
+                proxy_gate: None,
                 vcpus: 1,
                 ram_mib: 512,
             },
@@ -216,8 +233,32 @@ mod tests {
             lib_dir: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
+            layer: None,
         };
         let error = KrunSandbox::start(config).await.err().expect("no VM");
         assert!(error.to_string().contains("last words"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_disk_another_vm_holds_is_reported_as_in_use() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let launcher = dir.path().join("launcher");
+        crate::spawn::write_program(&launcher, "#!/bin/sh\nexit 75\n");
+        let config = KrunConfig {
+            vm: VmConfig {
+                project: dir.path().into(),
+                network: false,
+                proxy_gate: None,
+                vcpus: 1,
+                ram_mib: 512,
+            },
+            launcher,
+            lib_dir: PathBuf::new(),
+            root_disk: PathBuf::new(),
+            root_read_only: false,
+            layer: None,
+        };
+        let error = KrunSandbox::start(config).await.err().expect("no VM");
+        assert!(matches!(error, SandboxError::InUse), "{error}");
     }
 }

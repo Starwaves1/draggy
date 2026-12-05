@@ -735,6 +735,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "draggy-testkit",
+ "fs4",
  "hex",
  "icu_collator",
  "known-folders",

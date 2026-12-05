@@ -25,9 +25,10 @@ regex = "1"
 # A safe call for System32, since core holds no unsafe code; windows-sys 0.61 is already in the tree through tokio.
 [target.'cfg(windows)'.dependencies]
 known-folders = "1"
+fs4 = "1.1.0"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal", "process"] }
+nix = { version = "0.30", features = ["fs", "signal", "process", "user"] }
 
 # Unpacks the sandbox's root disk on macOS, which ships no zstd.
 [target.'cfg(target_os = "macos")'.dependencies]

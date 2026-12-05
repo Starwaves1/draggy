@@ -27,6 +27,20 @@ const GUEST_GIT: &str = "/mnt/git";
 
 static NEXT_VM: AtomicU32 = AtomicU32::new(0);
 
+/// The agent's `uid:gid` for ordinary commands: the host user's, whose files the project share shows, so the
+/// project is theirs in the guest too. A host user that is root gets 1000, since commands are never root by default.
+pub(super) fn guest_user() -> String {
+    let (uid, gid) = (
+        nix::unistd::getuid().as_raw(),
+        nix::unistd::getgid().as_raw(),
+    );
+    if uid == 0 {
+        "1000:1000".into()
+    } else {
+        format!("{uid}:{gid}")
+    }
+}
+
 /// The VM's folder, which holds the agent's share and the socket. Dropping it on any path removes it.
 pub(super) struct VmDir(pub(super) PathBuf);
 
@@ -60,8 +74,7 @@ impl Drop for VmDir {
 }
 
 /// Serves each connection the guest makes to its proxy port, until the sandbox drops the task.
-pub(super) async fn accept(listener: UnixListener) {
-    let policy = Policy::default();
+pub(super) async fn accept(listener: UnixListener, policy: Policy) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {

@@ -25,6 +25,13 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:image" => sandbox_image);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
+    register!(registry, "sandbox:setTier" => sandbox_set_tier);
+    register!(registry, "sandbox:storage" => sandbox_storage);
+    register!(registry, "sandbox:storagePolicy" => sandbox_storage_policy);
+    register!(registry, "sandbox:prune" => sandbox_prune);
+    register!(registry, "sandbox:removeImage" => sandbox_remove_image);
+    register!(registry, "sandbox:resetDisk" => sandbox_reset_disk);
+    register!(registry, "sandbox:installApp" => sandbox_install_app);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
 }
@@ -63,9 +70,141 @@ async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
         ))
 }
 
-/// Downloads the sandbox. The renderer calls it only after the user agreed to the download.
-async fn sandbox_install(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref()).await)
+/// Downloads the sandbox (or switches to the requested tier). The renderer calls it only after user agreement.
+async fn sandbox_install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let raw_tier = opt_text(args.first(), "tier")
+        .or_else(|| args.first().and_then(Value::as_str).map(ToOwned::to_owned));
+    let tier = match raw_tier {
+        Some(raw) if !raw.trim().is_empty() => {
+            let Some(parsed) = draggy_tools::vm::setup::SandboxTier::parse(&raw) else {
+                return Ok(
+                    json!({ "success": false, "error": format!("Unknown sandbox tier: {raw}") }),
+                );
+            };
+            Some(parsed)
+        }
+        _ => None,
+    };
+    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref(), tier).await)
+}
+
+/// Saves the chosen sandbox tier during Setup without downloading yet.
+async fn sandbox_set_tier(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let raw = text(args.first());
+    let Some(tier) = draggy_tools::vm::setup::SandboxTier::parse(&raw) else {
+        return Ok(json!({ "success": false, "error": format!("Unknown sandbox tier: {raw}") }));
+    };
+    Ok(vm::set_tier(&data_dir(&app), tier))
+}
+
+async fn sandbox_storage(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::storage_report(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+    ))
+}
+
+async fn sandbox_storage_policy(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let policy: draggy_tools::vm::storage::StoragePolicy = args
+        .first()
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    Ok(vm::set_storage_policy(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        policy,
+    ))
+}
+
+async fn sandbox_prune(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::prune(&data_dir(&app), resource_dir(&app).as_deref()))
+}
+
+async fn sandbox_remove_image(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let file = text(args.first());
+    Ok(vm::remove_image(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        &file,
+    ))
+}
+
+async fn sandbox_reset_disk(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let key = text(args.first());
+    let remove = args.get(1).and_then(Value::as_bool).unwrap_or(false);
+    Ok(vm::reset_disk(&data_dir(&app), resource_dir(&app).as_deref(), &key, remove).await)
+}
+
+/// Installs an approved pack or Debian package set inside the project's sandbox VM.
+async fn sandbox_install_app(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    {
+        use draggy_tools::vm::apps::{AppInstallKind, AppInstallScope};
+
+        let workspace = text(args.first());
+        let options = args.get(1);
+        let run_id = opt_text(options, "runId").unwrap_or_default();
+        let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
+        let (root, from_chat) =
+            match command_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await {
+                Ok(pair) => pair,
+                Err(error) => {
+                    return Ok(
+                        json!({ "success": false, "status": "unavailable", "error": error }),
+                    );
+                }
+            };
+        let kind = match opt_text(options, "kind").as_deref() {
+            Some("pack") => AppInstallKind::Pack,
+            Some("apt") => AppInstallKind::Apt,
+            _ => {
+                return Ok(json!({
+                    "success": false,
+                    "status": "failed",
+                    "error": "Invalid sandbox app install kind.",
+                }));
+            }
+        };
+        let targets: Vec<String> = options
+            .and_then(|v| v.get("targets"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scope = match opt_text(options, "scope").as_deref() {
+            Some("default") if !from_chat => AppInstallScope::Default,
+            _ => AppInstallScope::Project,
+        };
+        let network = !from_chat && flag(options, "vmNetwork");
+        let app_clone = app.clone();
+        let run_id_emit = run_id.clone();
+        let on_output = std::sync::Arc::new(move |chunk: &str| {
+            emit(
+                &app_clone,
+                "commands:output",
+                json!({ "runId": run_id_emit, "chunk": chunk }),
+            );
+        });
+        Ok(vm::install_app(
+            &data_dir(&app),
+            resource_dir(&app).as_deref(),
+            vm::VmAppInstall {
+                run_id,
+                root,
+                network,
+                kind,
+                targets,
+                scope,
+                on_output,
+            },
+        )
+        .await)
+    }
 }
 
 /// Installs WSL on Windows, behind its administrator prompt. The renderer calls it only after the user agreed.

@@ -54,3 +54,16 @@ runs on, and the Debian image of the command sandbox are not bundled. Draggy
 downloads them at the user's request, verifies their SHA-256, and runs them as
 separate processes. Each keeps its own license, which is included in the
 downloaded archive.
+
+Optional command sandbox images
+
+The Debian guest images downloaded for the command sandbox (minimal, standard,
+and full tiers) are not bundled. Draggy downloads them at the user's request,
+verifies their SHA-256 against app/scripts/sandbox-image-pin.json, and boots
+them in an isolated VM or container. They contain Debian packages (including
+GPL-licensed tools such as git, gcc, and Debian's ffmpeg) with their copyright
+notices preserved under /usr/share/doc/*/copyright. Corresponding Debian source
+packages for every published snapshot are archived at
+https://snapshot.debian.org/archive/debian/<snapshot>/ and
+https://snapshot.debian.org/archive/debian-security/<snapshot>/, where <snapshot>
+is the snapshot timestamp in app/scripts/sandbox-image-pin.json.

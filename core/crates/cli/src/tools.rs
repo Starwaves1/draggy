@@ -461,6 +461,8 @@ fn command(ws: &Workspace, args: &Value, cancel: &CancelSignal) -> Result<String
         ),
         cancel: token.clone(),
         sandbox: None,
+        // Root for every command until the per-run grant lands.
+        root: true,
     };
     let stop = cancel.clone();
     let vm = ws.vm.clone();

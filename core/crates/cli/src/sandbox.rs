@@ -14,7 +14,7 @@ use draggy_tools::vm::git_guard::GitGuard;
 use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
 #[cfg(target_os = "macos")]
 use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
-use draggy_tools::vm::setup::{Download, Status, Unavailable};
+use draggy_tools::vm::setup::{Download, SandboxTier, Status, Unavailable};
 #[cfg(windows)]
 use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
 use tokio::runtime::Handle;
@@ -172,6 +172,10 @@ fn unavailable(reason: Unavailable) -> String {
             "the sandbox is not set up yet, and zstd, which unpacks its download, is not installed"
                 .to_owned()
         }
+        Unavailable::NoMke2fs => {
+            "mke2fs, which makes each project's sandbox disk, is not installed; install e2fsprogs"
+                .to_owned()
+        }
         Unavailable::NoWsl => "WSL is not installed".to_owned(),
         Unavailable::WslOld => "WSL is too old for containers".to_owned(),
         Unavailable::NoVirtualization => {
@@ -184,6 +188,10 @@ fn unavailable(reason: Unavailable) -> String {
         }
     }
 }
+
+/// Said once after a sweep deleted the layers made on the previous image.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const FRESH_IMAGE: &str = "The sandbox image was updated, so every project's sandbox starts fresh. Packages installed there before are gone.";
 
 /// The project's VM, already booting, or the reason commands run on this computer instead.
 pub fn open(
@@ -198,7 +206,13 @@ pub fn open(
         return Err(reason(&status));
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    setup.sweep_runs();
+    {
+        setup.sweep_runs();
+        setup.sweep_projects();
+        if setup.take_image_notice() {
+            notices.line(FRESH_IMAGE);
+        }
+    }
     let _inside = runtime.enter();
     let setup = Arc::new(setup);
     let pool = Arc::clone(&setup).pool();
@@ -248,13 +262,21 @@ const NOT_READY: &str = if cfg!(windows) {
 
 /// `draggy sandbox`: what is set up and what is not.
 pub fn status() -> u8 {
-    match setup().and_then(|setup| Ok(current(&setup, runtime()?.handle()))) {
-        Ok(Status::Ready) => {
-            println!("{READY}");
+    match setup().and_then(|setup| {
+        let tier = setup.tier();
+        let current = current(&setup, runtime()?.handle());
+        Ok((tier, current))
+    }) {
+        Ok((tier, Status::Ready)) => {
+            println!("{READY} (tier: {})", tier.as_str());
             0
         }
-        Ok(status) => {
-            println!("{NOT_READY}: {}.", reason(&status));
+        Ok((tier, status)) => {
+            println!(
+                "{NOT_READY}: {} (selected tier: {}).",
+                reason(&status),
+                tier.as_str()
+            );
             0
         }
         Err(error) => {
@@ -266,8 +288,8 @@ pub fn status() -> u8 {
 
 /// `draggy sandbox install`: on Windows first WSL, when the user says yes, then the image; elsewhere the image.
 /// Files come from the releases or from `from`, a folder of the same files.
-pub fn install(from: Option<&Path>) -> u8 {
-    match install_steps(from, &mut std::io::stdin().lock()) {
+pub fn install(from: Option<&Path>, tier: Option<&str>) -> u8 {
+    match install_steps(from, tier, &mut std::io::stdin().lock()) {
         Ok(message) => {
             println!("{message}");
             0
@@ -279,8 +301,18 @@ pub fn install(from: Option<&Path>) -> u8 {
     }
 }
 
-fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<String, String> {
+fn install_steps(
+    from: Option<&Path>,
+    tier: Option<&str>,
+    answers: &mut dyn BufRead,
+) -> Result<String, String> {
     let setup = setup()?;
+    let requested_tier = match tier {
+        Some(raw) => Some(SandboxTier::parse(raw).ok_or_else(|| {
+            format!("Unknown sandbox tier `{raw}`. Use minimal, standard, or full.")
+        })?),
+        None => None,
+    };
     let runtime = runtime()?;
     let mut status = current(&setup, runtime.handle());
     if let Status::NeedsWsl { reason, bytes } = status {
@@ -306,12 +338,14 @@ fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<Strin
         }
     }
     match status {
-        Status::Ready => return Ok("The sandbox is already set up.".to_owned()),
-        Status::Missing { .. } => {}
+        Status::Ready if requested_tier.is_none() => {
+            return Ok("The sandbox is already set up.".to_owned());
+        }
+        Status::Ready | Status::Missing { .. } => {}
         other => return Err(format!("{}.", reason(&other))),
     }
     let from = from.map(Path::to_path_buf);
-    runtime.block_on(setup.install(|download: Download, dest: PathBuf| {
+    let do_fetch = move |download: Download, dest: PathBuf| {
         let from = from.clone();
         async move {
             eprintln!(
@@ -323,8 +357,99 @@ fn install_steps(from: Option<&Path>, answers: &mut dyn BufRead) -> Result<Strin
                 .await
                 .map_err(|error| error.to_string())?
         }
-    }))?;
-    Ok("The sandbox is set up.".to_owned())
+    };
+    if let Some(target_tier) = requested_tier {
+        runtime.block_on(setup.install_tier(target_tier, do_fetch))?;
+        return Ok(format!(
+            "The sandbox is set up (tier: {}).",
+            target_tier.as_str()
+        ));
+    }
+    runtime.block_on(setup.install(do_fetch))?;
+    Ok(format!(
+        "The sandbox is set up (tier: {}).",
+        setup.tier().as_str()
+    ))
+}
+
+/// `draggy sandbox storage`: prints real-block disk usage for base images, project layers, and temp files.
+pub fn storage() -> u8 {
+    let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
+        Ok(root) => root.join("sandbox"),
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    let active = setup().ok().and_then(|s| s.active_image_file());
+    let report = draggy_tools::vm::storage::inspect(
+        &dir,
+        active.as_deref(),
+        draggy_tools::vm::storage::now_ms(),
+    );
+    match serde_json::to_string_pretty(&report) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
+}
+
+/// `draggy sandbox prune`: cleans up expired orphaned project layers, unused base images, and stale temp files.
+pub fn prune() -> u8 {
+    let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
+        Ok(root) => root.join("sandbox"),
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    let active = setup().ok().and_then(|s| s.active_image_file());
+    let policy = draggy_tools::vm::storage::load_policy(&dir);
+    let outcome = draggy_tools::vm::storage::sweep_expired(
+        &dir,
+        active.as_deref(),
+        &policy,
+        draggy_tools::vm::storage::now_ms(),
+    );
+    println!(
+        "Freed {} MB (temp files: {}, images: {}, project disks: {}).",
+        megabytes(outcome.freed_bytes),
+        outcome.removed_temp_files,
+        outcome.removed_images,
+        outcome.removed_project_disks
+    );
+    0
+}
+
+/// `draggy sandbox reset <key> [--delete]`: resets or deletes one project's kept sandbox layer.
+pub fn reset_disk(key: &str, delete: bool) -> u8 {
+    let dir = match app_data::data_dir(std::env::var_os("APPDATA")) {
+        Ok(root) => root.join("sandbox"),
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            return 1;
+        }
+    };
+    let res = if delete {
+        draggy_tools::vm::storage::delete_project_disk(&dir, key)
+    } else {
+        draggy_tools::vm::storage::reset_project_disk(&dir, key)
+    };
+    match res {
+        Ok(freed) => {
+            println!("Freed {} MB.", megabytes(freed));
+            0
+        }
+        Err(error) => {
+            eprintln!("draggy: {error}");
+            1
+        }
+    }
 }
 
 /// Runs `install_wsl`, the step behind Windows' administrator prompt, only once the user answered yes.
