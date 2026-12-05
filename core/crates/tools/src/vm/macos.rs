@@ -12,7 +12,7 @@ use super::git_guard::Guarded;
 use super::layer::{self, Image, ProjectLayer};
 use super::pool::{IDLE_STOP, Pool};
 use super::setup::{
-    BootFiles, ImageKind, boot_files, check_free_space, default_tier, fetch_checked, pinned,
+    BootFiles, ImageKind, boot_files, check_free_space, default_tier, fetch_checked,
     pinned_for_tier, save_selected_tier, saved_tier, tier_from_filename,
 };
 pub use super::setup::{Download, SandboxTier, Status, Unavailable};
@@ -96,9 +96,12 @@ impl Setup {
         self.dir.parent().unwrap_or(&self.dir)
     }
 
-    /// The chosen tier. An install from before tiers, which has the Minimal disk and no `tier.json`, stays Minimal.
+    /// The chosen tier. An install from before tiers, which has the Minimal disk and no `tier.json`, stays Minimal. A
+    /// saved tier with no disk pinned for this Mac does not count, so the tier always names the disk that boots.
     pub fn tier(&self) -> SandboxTier {
-        if let Some(saved) = saved_tier(self.sandbox_root()) {
+        if let Some(saved) = saved_tier(self.sandbox_root())
+            && pinned_for_tier(saved, ImageKind::Disk).is_some()
+        {
             return saved;
         }
         if let Some(min) = pinned_for_tier(SandboxTier::Minimal, ImageKind::Disk)
@@ -109,8 +112,14 @@ impl Setup {
         default_tier(ImageKind::Disk)
     }
 
-    /// Saves the chosen tier without touching the network.
+    /// Saves the chosen tier without touching the network, if a disk is pinned for it.
     pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        if pinned_for_tier(tier, ImageKind::Disk).is_none() {
+            return Err(format!(
+                "The {} sandbox image is not published yet. Install Minimal and add apps on demand.",
+                tier.as_str()
+            ));
+        }
         save_selected_tier(self.sandbox_root(), tier)
     }
 
@@ -121,7 +130,7 @@ impl Setup {
 
     fn download_for(&self, tier: SandboxTier) -> Option<Download> {
         boot_files()?;
-        pinned_for_tier(tier, ImageKind::Disk).or_else(|| pinned(ImageKind::Disk))
+        pinned_for_tier(tier, ImageKind::Disk)
     }
 
     /// The file name of the chosen tier's unpacked root disk.
@@ -257,10 +266,7 @@ impl Setup {
         Fut: Future<Output = Result<(), String>>,
     {
         if pinned_for_tier(tier, ImageKind::Disk).is_none() {
-            return Err(format!(
-                "The {} sandbox image is not published yet. Install Minimal and add apps on demand.",
-                tier.as_str()
-            ));
+            return self.set_tier(tier);
         }
         self.install_files(tier, fetch).await?;
         self.set_tier(tier)?;
@@ -738,7 +744,12 @@ mod tests {
             let fetch = |_: Download, _: PathBuf| async { Err::<(), _>("no fetch".to_owned()) };
             let refused = setup.stage_tier_default(tier, fetch).await;
             assert!(refused.is_err_and(|error| error.contains("not published")));
+            assert!(setup.set_tier(tier).is_err());
             assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice stays");
+            // Saved by another build: still not the tier, since Minimal's disk is the one that boots.
+            save_selected_tier(setup.sandbox_root(), tier).expect("saves");
+            assert_eq!(setup.tier(), SandboxTier::Minimal);
+            assert_eq!(setup.installed_tier(), Some(SandboxTier::Minimal));
         }
     }
 
