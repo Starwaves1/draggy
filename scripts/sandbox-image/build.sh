@@ -35,7 +35,7 @@ export SOURCE_DATE_EPOCH
 rm -f /etc/apt/sources.list.d/*
 echo "deb $debian $SUITE main" > /etc/apt/sources.list
 apt-get -qq -o Acquire::Check-Valid-Until=false update
-apt-get -qq install -y --no-install-recommends mmdebstrap zstd e2fsprogs libarchive13t64 >/dev/null
+apt-get -qq install -y --no-install-recommends mmdebstrap arch-test zstd e2fsprogs libarchive13t64 >/dev/null
 
 # Snapshot Release files expire, so the guest's apt ignores Valid-Until; the dpkg excludes also stay for later installs.
 # mmdebstrap copies the builder's hostname and resolv.conf into the guest; the VM backend provides both.
