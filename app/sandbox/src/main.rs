@@ -34,6 +34,17 @@ fn main() {
         }
         std::process::exit(65);
     }
+    // `--private-size <file>` prints the bytes of an APFS file that no clone shares, which core cannot ask for.
+    #[cfg(target_os = "macos")]
+    if args.get(1).is_some_and(|flag| flag == "--private-size") {
+        match vz::private_size(args.get(2).map_or("", String::as_str)) {
+            Ok(bytes) => {
+                println!("{bytes}");
+                std::process::exit(0);
+            }
+            Err(message) => vz::fail(&message),
+        }
+    }
     let _ = args;
     eprintln!("usage: draggy-sandbox --krun <spec.json> on Linux, or --vz <spec.json> on macOS");
     std::process::exit(64);

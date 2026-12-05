@@ -7,7 +7,7 @@ pub mod git_guard;
 pub mod krun;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod launch;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod layer;
 #[cfg(target_os = "linux")]
 pub mod linux;

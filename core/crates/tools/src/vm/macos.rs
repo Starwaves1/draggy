@@ -6,19 +6,29 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use super::git_guard::Guarded;
+use super::layer::{self, Image, ProjectLayer};
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{BootFiles, ImageKind, boot_files, fetch_checked, pinned};
-pub use super::setup::{Download, Status, Unavailable};
+use super::setup::{
+    BootFiles, ImageKind, boot_files, check_free_space, default_tier, fetch_checked, pinned,
+    pinned_for_tier, save_selected_tier, saved_tier, tier_from_filename,
+};
+pub use super::setup::{Download, SandboxTier, Status, Unavailable};
 use super::vz::{VzConfig, VzSandbox};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
 
 static NEXT_ROOT: AtomicU32 = AtomicU32::new(0);
 
-/// The sandbox's folder under the app data: the root disk, the kernel and initramfs in a folder named after their
-/// release, and each running VM's copy of the disk.
+/// The size of every pinned disk once unpacked.
+const DISK_BYTES: u64 = 8 << 30;
+/// How long a stop waits for the guest to write its files to the disk.
+const SYNC_WAIT: Duration = Duration::from_secs(10);
+
+/// The sandbox's folder under the app data: the tier's root disk, the kernel and initramfs in a folder named after
+/// their release, and each throwaway VM's copy of the disk, with the projects' kept disks beside it.
 #[derive(Clone, Debug)]
 pub struct Setup {
     dir: PathBuf,
@@ -27,6 +37,8 @@ pub struct Setup {
     sysctl: PathBuf,
     hypervisor: OnceLock<bool>,
     launches: OnceLock<bool>,
+    /// Folders under it, such as chats without a project, get a throwaway disk instead of a kept one.
+    throwaway: Option<PathBuf>,
 }
 
 /// One pinned file and where it lives once installed.
@@ -44,7 +56,14 @@ impl Setup {
             sysctl: PathBuf::from("/usr/sbin/sysctl"),
             hypervisor: OnceLock::new(),
             launches: OnceLock::new(),
+            throwaway: None,
         }
+    }
+
+    /// VMs for folders under `dir` get a disk that is deleted at stop.
+    pub fn with_throwaway(mut self, dir: PathBuf) -> Self {
+        self.throwaway = Some(dir);
+        self
     }
 
     /// For tests: `program` answers in place of sysctl.
@@ -73,15 +92,63 @@ impl Setup {
         })
     }
 
-    /// The root disk, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
+    fn sandbox_root(&self) -> &Path {
+        self.dir.parent().unwrap_or(&self.dir)
+    }
+
+    /// The chosen tier. An install from before tiers, which has the Minimal disk and no `tier.json`, stays Minimal.
+    pub fn tier(&self) -> SandboxTier {
+        if let Some(saved) = saved_tier(self.sandbox_root()) {
+            return saved;
+        }
+        if let Some(min) = pinned_for_tier(SandboxTier::Minimal, ImageKind::Disk)
+            && self.root_image(&min).is_file()
+        {
+            return SandboxTier::Minimal;
+        }
+        default_tier(ImageKind::Disk)
+    }
+
+    /// Saves the chosen tier without touching the network.
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+        save_selected_tier(self.sandbox_root(), tier)
+    }
+
+    /// The root disk of the chosen tier, unless this Mac is not Apple silicon, the only kind a kernel is pinned for.
     pub fn download(&self) -> Option<Download> {
+        self.download_for(self.tier())
+    }
+
+    fn download_for(&self, tier: SandboxTier) -> Option<Download> {
         boot_files()?;
-        pinned(ImageKind::Disk)
+        pinned_for_tier(tier, ImageKind::Disk).or_else(|| pinned(ImageKind::Disk))
+    }
+
+    /// The file name of the chosen tier's unpacked root disk.
+    pub fn active_image_file(&self) -> Option<String> {
+        self.download()
+            .map(|image| image.file.trim_end_matches(".zst").to_owned())
+    }
+
+    /// The tier of the root disk on this Mac, or None until it is installed.
+    pub fn installed_tier(&self) -> Option<SandboxTier> {
+        let image = self.download()?;
+        self.root_image(&image)
+            .is_file()
+            .then(|| tier_from_filename(&image.file))
     }
 
     /// Named after the pinned file, so a new pin is a new download.
     fn root_image(&self, image: &Download) -> PathBuf {
         self.dir.join(image.file.trim_end_matches(".zst"))
+    }
+
+    /// The image project disks are cloned from now.
+    fn image(&self) -> Option<Image> {
+        self.download().map(|download| Image {
+            file: download.file.trim_end_matches(".zst").to_owned(),
+            snapshot: download.snapshot,
+        })
     }
 
     fn boot_dir(&self, boot: &BootFiles) -> PathBuf {
@@ -92,10 +159,15 @@ impl Setup {
         self.dir.join("run")
     }
 
-    /// The three files a VM boots from, or None on an Intel Mac.
-    fn wanted(&self) -> Option<[Wanted; 3]> {
+    /// `<data>/sandbox/projects`, beside this backend's folder, as on Linux.
+    fn projects(&self) -> PathBuf {
+        self.dir.with_file_name("projects")
+    }
+
+    /// The three files a VM of `tier` boots from, or None on an Intel Mac.
+    fn wanted_for(&self, tier: SandboxTier) -> Option<[Wanted; 3]> {
         let boot = boot_files()?;
-        let image = self.download()?;
+        let image = self.download_for(tier)?;
         let boot_dir = self.boot_dir(&boot);
         Some([
             Wanted {
@@ -114,6 +186,10 @@ impl Setup {
                 disk: true,
             },
         ])
+    }
+
+    fn wanted(&self) -> Option<[Wanted; 3]> {
+        self.wanted_for(self.tier())
     }
 
     pub fn status(&self) -> Status {
@@ -148,15 +224,57 @@ impl Setup {
         Status::Ready
     }
 
-    /// Fetches each missing file with `fetch`, checks its SHA-256 against the pin, then unpacks the root disk. Run it
-    /// only after the user agreed to the download.
+    /// Fetches each missing file of the chosen tier with `fetch`, checks its SHA-256 against the pin, then unpacks the
+    /// root disk. Run it only after the user agreed to the download.
     pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
     where
         F: Fn(Download, PathBuf) -> Fut,
         Fut: Future<Output = Result<(), String>>,
     {
+        self.install_files(self.tier(), fetch).await
+    }
+
+    /// Downloads and unpacks `tier`'s disk, saves `tier.json` once it is in place, then starts every project's disk
+    /// over on the new image.
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        self.stage_tier_default(tier, fetch).await?;
+        self.sweep_projects();
+        Ok(())
+    }
+
+    /// `install_tier` without the sweep, so a project whose VM runs now keeps its disk until its next boot.
+    pub async fn stage_tier_default<F, Fut>(
+        &self,
+        tier: SandboxTier,
+        fetch: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
+        if pinned_for_tier(tier, ImageKind::Disk).is_none() {
+            return Err(format!(
+                "The {} sandbox image is not published yet. Install Minimal and add apps on demand.",
+                tier.as_str()
+            ));
+        }
+        self.install_files(tier, fetch).await?;
+        self.set_tier(tier)?;
+        tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox tier installed");
+        Ok(())
+    }
+
+    async fn install_files<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    where
+        F: Fn(Download, PathBuf) -> Fut,
+        Fut: Future<Output = Result<(), String>>,
+    {
         let wanted = self
-            .wanted()
+            .wanted_for(tier)
             .ok_or("The sandbox does not run on this processor.")?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         // The app and the CLI may install at once: the second waits here, then finds the files in place.
@@ -169,6 +287,15 @@ impl Setup {
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
         let keep: Vec<PathBuf> = wanted.iter().map(|file| file.path.clone()).collect();
+        // APFS keeps less of the unpacked disk sparse than Linux file systems do, so room for all of it is asked for.
+        let need: u64 = wanted
+            .iter()
+            .filter(|file| !file.path.is_file())
+            .map(|file| file.download.size + if file.disk { DISK_BYTES } else { 0 })
+            .sum();
+        if need > 0 {
+            check_free_space(&self.dir, need)?;
+        }
         for file in wanted {
             if file.path.is_file() {
                 continue;
@@ -200,7 +327,8 @@ impl Setup {
         Ok(())
     }
 
-    /// Deletes the disks and kernel folders of earlier pins, found by the names only this code gives them.
+    /// Deletes the disks and kernel folders of earlier pins and other tiers, found by the names only this code gives
+    /// them. Project disks are clones, which keep their blocks when the disk they came from goes.
     fn remove_old_pins(&self, keep: &[PathBuf]) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
@@ -236,6 +364,54 @@ impl Setup {
         }
     }
 
+    /// Deletes the disks made on an older image and those of folders missing for `ORPHAN_AFTER`.
+    pub fn sweep_projects(&self) {
+        if let Some(image) = self.image() {
+            layer::sweep(&self.projects(), &image, SystemTime::now());
+        }
+    }
+
+    /// True once after a sweep started every project over for a new image, so one notice says so.
+    pub fn take_image_notice(&self) -> bool {
+        layer::take_image_notice(&self.projects())
+    }
+
+    /// The bytes `project`'s kept disk holds that no other file shares, or None when it has none or the launcher
+    /// cannot tell. An APFS clone shares the image's blocks, which `st_blocks` counts.
+    pub fn disk_size(&self, project: &Path) -> Option<u64> {
+        self.own_bytes(&ProjectLayer::new(&self.projects(), project).layer())
+    }
+
+    /// The bytes of `file` that no clone shares, which the launcher asks APFS for, since core holds no unsafe code.
+    pub fn own_bytes(&self, file: &Path) -> Option<u64> {
+        let launcher = self.launcher.as_ref()?;
+        // A launcher macOS blocks is not started again, which would show its prompt each time.
+        if !file.is_file() || !self.launches(launcher) {
+            return None;
+        }
+        let args = [
+            "--private-size".to_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let output = spawn::output_blocking(&launcher.to_string_lossy(), &args).ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    }
+
+    /// Cancels `project`'s runs, stops its VM and deletes its disk, so the next command starts from the image. For a
+    /// removed project, and for Reset.
+    pub async fn reset(&self, pool: &MacPool, project: &Path) -> Result<(), SandboxError> {
+        let _turn = pool.stopped(project).await?;
+        ProjectLayer::new(&self.projects(), project)
+            .delete()
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::ResourceBusy => SandboxError::InUse,
+                _ => SandboxError::Boot(error.to_string()),
+            })
+    }
+
     /// What a VM for `vm.project` boots with. Call it once `status` is Ready.
     pub fn config(&self, vm: VmConfig) -> MacConfig {
         let boot = boot_files();
@@ -243,6 +419,15 @@ impl Setup {
             boot.as_ref()
                 .map(|boot| self.boot_dir(boot).join(&pick(boot).file))
                 .unwrap_or_default()
+        };
+        let throwaway = self
+            .throwaway
+            .as_ref()
+            .is_some_and(|dir| vm.project.starts_with(dir));
+        let disk = if throwaway {
+            Disk::Throwaway(self.runs())
+        } else {
+            Disk::Kept(ProjectLayer::new(&self.projects(), &vm.project))
         };
         MacConfig {
             vz: VzConfig {
@@ -254,9 +439,11 @@ impl Setup {
                     .download()
                     .map(|image| self.root_image(&image))
                     .unwrap_or_default(),
-                root_read_only: false,
+                root_read_only: true,
+                layer: None,
             },
-            runs: self.runs(),
+            disk,
+            image: self.image(),
         }
     }
 
@@ -326,9 +513,20 @@ pub type MacPool = Pool<Guarded<MacVm>>;
 
 #[derive(Clone, Debug)]
 pub struct MacConfig {
+    /// `start` sets `layer` to the clone of `root_disk` that commands run on.
     pub vz: VzConfig,
-    /// Where each VM's own copy of the root disk goes; next to the image, so the copy is an APFS clone.
-    pub runs: PathBuf,
+    pub disk: Disk,
+    pub image: Option<Image>,
+}
+
+/// Where a VM's writable clone of the image lives. The guest boots the image read-only and runs commands on the clone,
+/// attached as its layer, so nothing a command leaves there runs with full rights; its initramfs has no overlayfs.
+#[derive(Clone, Debug)]
+pub enum Disk {
+    /// A new one in this folder, next to the image so it is an APFS clone, deleted at stop.
+    Throwaway(PathBuf),
+    /// The project's kept disk, cloned at its first boot.
+    Kept(ProjectLayer),
 }
 
 impl AsRef<VmConfig> for MacConfig {
@@ -337,7 +535,7 @@ impl AsRef<VmConfig> for MacConfig {
     }
 }
 
-/// A VM's copy of the root disk, deleted with the VM, so nothing the guest wrote outside the project survives.
+/// A VM's throwaway copy of the root disk, deleted with the VM, so nothing the guest wrote outside the project survives.
 struct RootCopy(PathBuf);
 
 impl Drop for RootCopy {
@@ -346,33 +544,47 @@ impl Drop for RootCopy {
     }
 }
 
-/// A Virtualization.framework VM booted from its own throwaway copy of the root disk.
+/// A Virtualization.framework VM booted from the read-only image, running commands on the project's kept clone of it,
+/// or for a chat without a project on a throwaway one.
 pub struct MacVm {
     vm: VzSandbox,
-    _root: RootCopy,
+    /// None for a kept disk.
+    throwaway: Option<RootCopy>,
 }
 
 impl Sandbox for MacVm {
     type Config = MacConfig;
+    const ONE_PER_PROJECT: bool = true;
 
     async fn start(mut config: MacConfig) -> Result<Self, SandboxError> {
-        let boot = |error: String| SandboxError::Boot(error);
-        std::fs::create_dir_all(&config.runs).map_err(|error| boot(error.to_string()))?;
-        let root = RootCopy(config.runs.join(format!(
-            "{}-{}.ext4",
-            spawn::current_pid(),
-            NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
-        )));
-        let (from, to) = (config.vz.root_disk.clone(), root.0.clone());
-        // std's copy clones on APFS, so it takes no time and no space until the guest writes.
-        tokio::task::spawn_blocking(move || std::fs::copy(&from, &to))
-            .await
-            .map_err(|error| boot(error.to_string()))?
-            .map_err(|error| boot(format!("{}: {error}", config.vz.root_disk.display())))?;
-        config.vz.root_disk = root.0.clone();
-        config.vz.root_read_only = false;
+        let boot = |error: io::Error| SandboxError::Boot(error.to_string());
+        let image = config.vz.root_disk.clone();
+        let throwaway = match &config.disk {
+            Disk::Throwaway(runs) => {
+                std::fs::create_dir_all(runs).map_err(boot)?;
+                let root = RootCopy(runs.join(format!(
+                    "{}-{}.ext4",
+                    spawn::current_pid(),
+                    NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
+                )));
+                layer::clone(&image, &root.0).await.map_err(boot)?;
+                config.vz.layer = Some(root.0.clone());
+                Some(root)
+            }
+            Disk::Kept(kept) => {
+                let pinned = config
+                    .image
+                    .as_ref()
+                    .ok_or_else(|| SandboxError::Boot("no image is pinned".into()))?;
+                config.vz.layer = Some(
+                    kept.prepare_clone(pinned, &config.vz.vm.project, &image)
+                        .await?,
+                );
+                None
+            }
+        };
         let vm = VzSandbox::start(config.vz).await?;
-        Ok(Self { vm, _root: root })
+        Ok(Self { vm, throwaway })
     }
 
     async fn exec(
@@ -384,7 +596,19 @@ impl Sandbox for MacVm {
         self.vm.exec(request, cancel, limits).await
     }
 
+    /// A kept disk is synced first, since the stop kills the VM; a guest that does not answer is killed anyway.
     async fn stop(self) {
+        if self.throwaway.is_none() {
+            let sync = ExecRequest {
+                command: "sync".into(),
+                ..ExecRequest::default()
+            };
+            let cancel = CancelToken::new();
+            let run = self.vm.exec(&sync, &cancel, CaptureLimits::unbounded());
+            if tokio::time::timeout(SYNC_WAIT, run).await.is_err() {
+                tracing::warn!(target: "tools.vm", "sync before stop timed out");
+            }
+        }
         self.vm.stop().await;
     }
 }
@@ -443,6 +667,81 @@ mod tests {
         );
     }
 
+    fn vm(project: &Path) -> VmConfig {
+        VmConfig {
+            project: project.into(),
+            network: false,
+            proxy_gate: None,
+            vcpus: 1,
+            ram_mib: 512,
+        }
+    }
+
+    #[test]
+    fn a_chat_gets_a_throwaway_disk_and_a_project_its_kept_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chats = dir.path().join("chats");
+        let setup = setup(dir.path(), true).with_throwaway(chats.clone());
+        let chat = setup.config(vm(&chats.join("c1")));
+        assert!(matches!(&chat.disk, Disk::Throwaway(runs) if *runs == dir.path().join("vm/run")));
+        let project = setup.config(vm(&dir.path().join("p")));
+        let Disk::Kept(kept) = &project.disk else {
+            panic!("a project keeps its disk");
+        };
+        assert!(kept.layer().starts_with(dir.path().join("projects")));
+        for config in [&chat, &project] {
+            assert!(config.vz.root_read_only, "the image is shared read-only");
+            assert!(config.vz.layer.is_none(), "start makes the clone");
+        }
+    }
+
+    #[test]
+    fn private_sizes_come_from_the_launcher() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let launcher = dir.path().join("draggy-sandbox");
+        let script = "#!/bin/sh\n[ $# -eq 0 ] && exit 64\n[ \"$1\" = --private-size ] && [ -f \"$2\" ] && echo 4096\n";
+        spawn::write_program(&launcher, script);
+        let setup = Setup::new(dir.path().join("vm"), Some(launcher.clone()));
+        let file = dir.path().join("layer.ext4");
+        assert_eq!(setup.own_bytes(&file), None, "a missing file has no size");
+        std::fs::write(&file, "x").expect("writes");
+        assert_eq!(setup.own_bytes(&file), Some(4096));
+        spawn::write_program(&launcher, "#!/bin/sh\n[ $# -eq 0 ] && exit 64\nexit 1\n");
+        assert_eq!(setup.own_bytes(&file), None, "a failed answer is no size");
+        assert_eq!(
+            Setup::new(dir.path().join("vm"), None).own_bytes(&file),
+            None
+        );
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn the_chosen_tier_picks_the_image_and_an_unpublished_one_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let setup = setup(dir.path(), true);
+        setup.set_tier(SandboxTier::Minimal).expect("saves");
+        assert_eq!(setup.tier(), SandboxTier::Minimal);
+        let minimal = pinned_for_tier(SandboxTier::Minimal, ImageKind::Disk).expect("pinned");
+        assert_eq!(
+            setup.active_image_file(),
+            Some(minimal.file.trim_end_matches(".zst").to_owned())
+        );
+        assert_eq!(setup.installed_tier(), None);
+        let [.., disk] = setup.wanted().expect("pinned");
+        std::fs::create_dir_all(disk.path.parent().expect("folder")).expect("mkdir");
+        std::fs::write(&disk.path, "").expect("writes");
+        assert_eq!(setup.installed_tier(), Some(SandboxTier::Minimal));
+        for tier in [SandboxTier::Standard, SandboxTier::Full] {
+            if pinned_for_tier(tier, ImageKind::Disk).is_some() {
+                continue;
+            }
+            let fetch = |_: Download, _: PathBuf| async { Err::<(), _>("no fetch".to_owned()) };
+            let refused = setup.stage_tier_default(tier, fetch).await;
+            assert!(refused.is_err_and(|error| error.contains("not published")));
+            assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice stays");
+        }
+    }
+
     #[test]
     fn the_hypervisor_is_asked_once() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -482,6 +781,7 @@ mod tests {
         let config = setup.config(VmConfig {
             project: dir.path().into(),
             network: false,
+            proxy_gate: None,
             vcpus: 1,
             ram_mib: 512,
         });

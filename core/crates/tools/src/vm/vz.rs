@@ -21,6 +21,8 @@ const AGENT_PORT: u32 = 1100;
 /// The guest's relay connects here, and the launcher carries each connection to the host's proxy socket.
 const PROXY_PORT: u32 = 1101;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
+/// The launcher's exit code when another VM holds the writable root disk's lock (`IN_USE` in app/sandbox/src/vz.rs).
+const IN_USE_EXIT: i32 = 75;
 /// How long a failed start waits for the launcher's output pipes to close.
 const LOG_WAIT: Duration = Duration::from_secs(2);
 
@@ -37,6 +39,8 @@ pub struct VzConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
+    /// A writable disk the agent runs commands on, attached second, which the launcher locks like a writable root.
+    pub layer: Option<PathBuf>,
 }
 
 impl AsRef<VmConfig> for VzConfig {
@@ -90,6 +94,7 @@ impl Sandbox for VzSandbox {
             "initramfs": config.initramfs,
             "root_disk": config.root_disk,
             "root_read_only": config.root_read_only,
+            "layer": config.layer,
             "vcpus": config.vm.vcpus,
             "ram_mib": config.vm.ram_mib,
             "project": config.vm.project,
@@ -115,6 +120,9 @@ impl Sandbox for VzSandbox {
         let started = Instant::now();
         while started.elapsed() < BOOT_TIMEOUT {
             if let Ok(Some(status)) = vm.child.try_wait() {
+                if status.code() == Some(IN_USE_EXIT) {
+                    return Err(SandboxError::InUse);
+                }
                 // The launcher can exit before its last words are read, so the pipes must close first.
                 let tail = tail(drained, &log).await;
                 return Err(SandboxError::Boot(format!(
@@ -218,9 +226,34 @@ mod tests {
             initramfs: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
+            layer: None,
         };
         let error = VzSandbox::start(config).await.err().expect("no VM");
         assert!(error.to_string().contains("last words"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_disk_another_vm_holds_is_reported_in_use() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let launcher = dir.path().join("launcher");
+        crate::spawn::write_program(&launcher, "#!/bin/sh\nexit 75\n");
+        let config = VzConfig {
+            vm: VmConfig {
+                project: dir.path().into(),
+                network: false,
+                proxy_gate: None,
+                vcpus: 1,
+                ram_mib: 512,
+            },
+            launcher,
+            kernel: PathBuf::new(),
+            initramfs: PathBuf::new(),
+            root_disk: PathBuf::new(),
+            root_read_only: false,
+            layer: None,
+        };
+        let error = VzSandbox::start(config).await.err().expect("no VM");
+        assert!(matches!(error, SandboxError::InUse), "{error}");
     }
 
     #[tokio::test]
@@ -250,6 +283,7 @@ mod tests {
             initramfs: PathBuf::new(),
             root_disk: PathBuf::new(),
             root_read_only: true,
+            layer: None,
         };
         let _ = VzSandbox::start(config).await.err().expect("no VM");
         let args: Vec<String> =

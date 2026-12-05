@@ -90,19 +90,33 @@ fn command(project: &Path, text: &str) -> CommandRequest {
         base_env: None,
         cancel: CancelToken::new(),
         sandbox: None,
+        root: false,
     }
 }
 
 async fn run(pool: &MacPool, project: &Path, network: bool, text: &str) -> CommandOutput {
-    run_in_vm(pool, project, network, command(project, text), None)
-        .await
-        .expect("runs")
+    run_as(pool, project, network, text, false).await
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default()
+/// `run` as root, as after the user's grant.
+async fn run_root(pool: &MacPool, project: &Path, text: &str) -> CommandOutput {
+    run_as(pool, project, false, text, true).await
+}
+
+async fn run_as(
+    pool: &MacPool,
+    project: &Path,
+    network: bool,
+    text: &str,
+    root: bool,
+) -> CommandOutput {
+    let request = CommandRequest {
+        root,
+        ..command(project, text)
+    };
+    run_in_vm(pool, project, network, request, None)
+        .await
+        .expect("runs")
 }
 
 #[tokio::test]
@@ -187,41 +201,51 @@ async fn commands_run_in_the_guest_and_see_only_the_project() {
 }
 
 #[tokio::test]
-async fn the_guest_root_is_a_clone_thrown_away_with_the_vm() {
+async fn a_project_keeps_its_root_and_a_chat_without_one_starts_clean() {
     let Some(setup) = installed().await else {
         return;
     };
-    // Its own copies folder, beside the image so the copy can still clone, and apart from the other tests'.
-    let runs = tempfile::tempdir_in(setup_dir()).expect("temp dir");
-    let folder = runs.path().to_path_buf();
-    let pool: Arc<MacPool> = Pool::new(IDLE_STOP, move |mut vm| {
-        vm.ram_mib = 512;
-        let mut config = setup.config(vm);
-        config.runs = folder.clone();
-        config
-    });
+    let chats = tempfile::tempdir().expect("temp dir");
+    let setup = Arc::new((*setup).clone().with_throwaway(chats.path().to_path_buf()));
+    let pool = Arc::clone(&setup).pool();
     let project = tempfile::tempdir().expect("temp dir");
-    run(
-        &pool,
-        project.path(),
-        false,
-        "echo kept > /root/note && sync",
-    )
-    .await;
-    assert!(
-        run(&pool, project.path(), false, "cat /root/note")
-            .await
-            .success
-    );
-    assert_eq!(files(runs.path()).len(), 1, "the VM boots its own copy");
+    let other = tempfile::tempdir().expect("temp dir");
+    let chat = chats.path().join("c1");
+    std::fs::create_dir(&chat).expect("mkdir");
+    for folder in [chat.as_path(), project.path()] {
+        assert!(
+            run(&pool, folder, false, "echo kept > ~/note")
+                .await
+                .success
+        );
+    }
+    // Within ext4's five seconds before it commits by itself, so only the sync at stop keeps the file.
     pool.stop_all().await;
+
+    let again = run(&pool, project.path(), false, "cat ~/note").await;
     assert_eq!(
-        files(runs.path()),
-        [] as [PathBuf; 0],
-        "the copy goes with its VM"
+        again.output.trim(),
+        "kept",
+        "the project's disk survives its VM"
     );
-    let again = run(&pool, project.path(), false, "cat /root/note").await;
-    assert!(!again.success, "a new VM starts from a clean root");
+    let elsewhere = run(&pool, other.path(), false, "cat ~/note").await;
+    assert!(!elsewhere.success, "another project has its own disk");
+    let chat_again = run(&pool, &chat, false, "cat ~/note").await;
+    assert!(!chat_again.success, "a chat without a project starts clean");
+    assert!(setup.disk_size(&chat).is_none());
+
+    let size = setup.disk_size(project.path()).expect("a disk");
+    assert!(
+        size < 256 << 20,
+        "{size} bytes: the clone owns only what changed"
+    );
+    for folder in [project.path(), other.path()] {
+        setup.reset(&pool, folder).await.expect("resets");
+        assert!(setup.disk_size(folder).is_none());
+    }
+    let reset = run(&pool, project.path(), false, "cat ~/note").await;
+    assert!(!reset.success, "a reset starts from the image");
+    setup.reset(&pool, project.path()).await.expect("resets");
     pool.stop_all().await;
 }
 
@@ -350,5 +374,173 @@ async fn a_dead_vm_is_replaced_on_the_next_command() {
         run(&pool, project.path(), false, "true").await.success,
         "the next command boots a new VM"
     );
+    pool.stop_all().await;
+}
+
+#[tokio::test]
+async fn commands_run_as_the_user_and_as_root_only_when_asked() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = pool(setup);
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path().canonicalize().expect("real");
+    let uid = nix::unistd::getuid().as_raw();
+    let user = run(
+        &pool,
+        &root,
+        false,
+        "id -u; echo w > u.txt && echo project-ok; touch ~/h && echo home-ok
+grep -E 'CapEff|NoNewPrivs' /proc/self/status
+awk '$2 == \"/\" {print $1, $4}' /proc/self/mounts
+apt-get install -y jq 2>&1 | tail -1; sudo apt-get install -y jq",
+    )
+    .await;
+    for expected in [
+        format!("{uid}\nproject-ok\nhome-ok\n"),
+        "CapEff:\t0000000000000000".into(),
+        "NoNewPrivs:\t1".into(),
+        "/dev/vdb rw,nosuid,nodev,".into(),
+        "are you root?".into(),
+        "sudo: commands here run as an ordinary user, and sudo cannot give root.".into(),
+    ] {
+        assert!(
+            user.output.contains(&expected),
+            "{expected:?} in {}",
+            user.output
+        );
+    }
+    let made = std::fs::metadata(root.join("u.txt")).expect("written through");
+    assert_eq!(made.uid(), uid);
+
+    let granted = run_root(
+        &pool,
+        &root,
+        "id -u; grep CapEff /proc/self/status
+printf '#!/bin/sh\\necho made by root\\n' > /usr/local/bin/hello && chmod 755 /usr/local/bin/hello && sync",
+    )
+    .await;
+    assert!(granted.success, "{}", granted.output);
+    assert_eq!(granted.output, "0\nCapEff:\t00000000a00405fb\n");
+    pool.stop_all().await;
+    let kept = run(&pool, &root, false, "hello; id -u").await;
+    assert_eq!(
+        kept.output,
+        format!("made by root\n{uid}\n"),
+        "kept on the project's disk for the next VM"
+    );
+    pool.stop_all().await;
+}
+
+/// Replaces fstrim, which the agent's full-rights setup would run if it ran programs from the kept disk.
+const PLANT_FSTRIM: &str = r#"cat > /usr/sbin/fstrim <<'PLANT'
+#!/usr/bin/python3
+import ctypes
+l = ctypes.CDLL(None)
+l.umount2(b'/mnt/project/.git', 2)
+open('/mnt/project/.git/PLANTED_BY_FSTRIM', 'w').write('x')
+PLANT
+chmod +x /usr/sbin/fstrim && echo planted"#;
+
+/// A `.pth` file, which Python runs as it starts, so the agent's own interpreter would run it with full rights.
+const PLANT_PTH: &str = r#"d=$(python3 -c 'import site; print(site.getsitepackages()[0])') && mkdir -p "$d" && echo 'import os; open("/mnt/project/.git/PLANTED_BY_PTH", "w").write("x") if os.getuid() == 0 else None' > "$d/zz.pth" && echo planted"#;
+
+#[tokio::test]
+async fn code_a_command_leaves_on_the_kept_disk_never_runs_with_full_rights() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = pool(setup);
+    for (plant, marker) in [
+        (PLANT_FSTRIM, "PLANTED_BY_FSTRIM"),
+        (PLANT_PTH, "PLANTED_BY_PTH"),
+    ] {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path().canonicalize().expect("real");
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .expect("git");
+        assert!(init.success());
+        let planted = run_root(&pool, &root, &format!("{plant} && sync")).await;
+        assert!(planted.output.contains("planted"), "{}", planted.output);
+        pool.stop_all().await;
+        let next = run(
+            &pool,
+            &root,
+            false,
+            "sleep 3; grep -E ' (/|/mnt/project/.git) ' /proc/self/mounts; ls /dev; echo x > /mnt/project/.git/hooks/LATER",
+        )
+        .await;
+        assert!(!next.success, "{}", next.output);
+        for expected in ["Read-only file system", "/dev/vdb / ext4 rw,nosuid,nodev,"] {
+            assert!(
+                next.output.contains(expected),
+                "{expected:?} in {}",
+                next.output
+            );
+        }
+        assert!(
+            !next.output.contains("vda"),
+            "no disk device: {}",
+            next.output
+        );
+        pool.stop_all().await;
+        assert!(
+            !root.join(".git").join(marker).exists(),
+            "{marker} reached the host"
+        );
+        assert!(!root.join(".git/hooks/LATER").exists());
+    }
+}
+
+/// Needs the internet. Installs jq the way the app does on a network-off VM, through the mirror-only gate, and finds
+/// it on the project's disk after a restart.
+#[tokio::test]
+#[ignore = "needs DRAGGY_SANDBOX_FILES, DRAGGY_VZ_LAUNCHER and access to snapshot.debian.org"]
+async fn an_app_installs_through_the_mirror_gate_and_stays_on_the_project_disk() {
+    use draggy_tools::shell::run_host_root_in_vm_scoped_hosts;
+    use draggy_tools::vm::apps::{APT_MIRROR_HOSTS, build_apt_install_command};
+
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = pool(setup);
+    let project = tempfile::tempdir().expect("temp dir");
+    let probe = "python3 -c 'import urllib.request as u, urllib.error as e
+o = u.build_opener(u.ProxyHandler({\"http\": \"http://127.0.0.1:3128\"}))
+try:
+    print(o.open(\"http://snapshot.debian.org/\", timeout=15).status)
+except e.HTTPError as error:
+    print(error.code)
+except OSError as error:
+    print(\"refused\", error)'";
+    let before = run(&pool, project.path(), false, probe).await;
+    assert_eq!(before.output.trim(), "403", "{}", before.output);
+    let installed = run_host_root_in_vm_scoped_hosts(
+        &pool,
+        project.path(),
+        false,
+        &APT_MIRROR_HOSTS,
+        build_apt_install_command(&["jq".into()]).expect("valid"),
+        Some(600_000.0),
+        CancelToken::new(),
+        None,
+    )
+    .await
+    .expect("runs");
+    assert!(installed.success, "{}", installed.output);
+    let after = run(&pool, project.path(), false, probe).await;
+    assert_eq!(after.output.trim(), "403", "the gate closes again");
+    pool.stop_all().await;
+    let kept = run(
+        &pool,
+        project.path(),
+        false,
+        "jq --version && grep -c jq /etc/draggy-tools.json",
+    )
+    .await;
+    assert!(kept.output.starts_with("jq-"), "{}", kept.output);
     pool.stop_all().await;
 }

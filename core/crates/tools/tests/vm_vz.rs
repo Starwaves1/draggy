@@ -53,6 +53,7 @@ fn config(project: &Path, network: bool) -> Option<(VzConfig, TempDir)> {
         initramfs,
         root_disk,
         root_read_only: false,
+        layer: None,
     };
     Some((config, disk))
 }
@@ -213,6 +214,49 @@ async fn a_write_in_the_project_lands_on_the_host() {
         .expect("the file is on the host");
     assert_eq!(written, "written\n");
     vm.stop().await;
+}
+
+/// As the app boots a project: the image read-only, and a clone of it as the layer commands run on.
+#[tokio::test]
+async fn a_second_vm_on_the_same_layer_is_refused_until_the_first_stops() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let Some((mut config, disk)) = config(project.path(), false) else {
+        return;
+    };
+    let image = std::env::var_os("DRAGGY_VZ_ROOT_DISK").expect("set");
+    config.layer = Some(std::mem::replace(&mut config.root_disk, image.into()));
+    config.root_read_only = true;
+    let first = VzSandbox::start(config.clone()).await.expect("boots");
+    let second = VzSandbox::start(config.clone()).await;
+    assert!(
+        matches!(second, Err(SandboxError::InUse)),
+        "{:?}",
+        second.err()
+    );
+    let view = run(
+        &first,
+        "awk '$2 == \"/\" {print $1, $4}' /proc/self/mounts",
+        "",
+    )
+    .await;
+    assert!(
+        view.stdout.head.starts_with("/dev/vdb rw,nosuid,nodev,"),
+        "{view:?}"
+    );
+    let wrote = run_root(&first, "touch /kept && sync").await;
+    assert_eq!(code(&wrote), Some(0), "{wrote:?}");
+    first.stop().await;
+    let third = VzSandbox::start(config)
+        .await
+        .expect("boots once the first is gone");
+    let kept = run(&third, "ls /kept", "").await;
+    assert_eq!(
+        kept.stdout.head.trim(),
+        "/kept",
+        "the layer keeps what commands write"
+    );
+    third.stop().await;
+    drop(disk);
 }
 
 #[tokio::test]

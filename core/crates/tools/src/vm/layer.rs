@@ -1,5 +1,6 @@
 //! A project's kept layer: `<data>/sandbox/projects/<key>/` holds `project.json` and `layer.ext4`. The guest boots the
-//! image read-only and runs commands in the image with the layer on top, so only what commands changed is kept.
+//! image read-only and runs commands in the image with the layer on top, so only what commands changed is kept. On macOS,
+//! whose guest has no overlayfs, `layer.ext4` is instead an APFS clone of the image that the guest boots writable.
 
 use std::fs::{File, TryLockError};
 use std::io;
@@ -15,6 +16,7 @@ use super::SandboxError;
 /// A layer whose project folder sweeps have found missing for this long, counted from the first time, is deleted.
 pub const ORPHAN_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The size the guest sees. The host file holds only the blocks the guest wrote.
+#[cfg(target_os = "linux")]
 const LAYER_KIB: u64 = 8 << 20;
 
 const META: &str = "project.json";
@@ -73,6 +75,16 @@ pub fn key(project: &Path) -> String {
     hex::encode(&digest[..8])
 }
 
+/// How a project's disk starts out.
+#[derive(Clone, Copy, Debug)]
+enum Fresh<'a> {
+    /// An empty layer made with this `mke2fs`.
+    #[cfg(target_os = "linux")]
+    Layer(&'a Path),
+    /// A clone of this image file.
+    Clone(&'a Path),
+}
+
 /// One project's folder under `projects`, and its lock file beside it, which outlives the folder.
 #[derive(Clone, Debug)]
 pub struct ProjectLayer {
@@ -116,11 +128,32 @@ impl ProjectLayer {
 
     /// The layer for `project` on `image`: made on first use, or anew when it was made on an older image. The
     /// project's lock is held meanwhile, so two processes never make or delete it at once.
+    #[cfg(target_os = "linux")]
     pub async fn prepare(
         &self,
         image: &Image,
         project: &Path,
         mke2fs: &Path,
+    ) -> Result<PathBuf, SandboxError> {
+        self.prepare_from(image, project, Fresh::Layer(mke2fs))
+            .await
+    }
+
+    /// `prepare` for a disk that starts as a clone of the image file at `base`, as on macOS.
+    pub async fn prepare_clone(
+        &self,
+        image: &Image,
+        project: &Path,
+        base: &Path,
+    ) -> Result<PathBuf, SandboxError> {
+        self.prepare_from(image, project, Fresh::Clone(base)).await
+    }
+
+    async fn prepare_from(
+        &self,
+        image: &Image,
+        project: &Path,
+        fresh: Fresh<'_>,
     ) -> Result<PathBuf, SandboxError> {
         let boot = |error: io::Error| SandboxError::Boot(error.to_string());
         let _held = self.hold().await.map_err(boot)?;
@@ -150,13 +183,13 @@ impl ProjectLayer {
             io::ErrorKind::ResourceBusy => SandboxError::InUse,
             _ => boot(error),
         })?;
-        self.make(image, project, mke2fs).await.map_err(boot)?;
+        self.make(image, project, fresh).await.map_err(boot)?;
         Ok(layer)
     }
 
     /// Writes `project.json`, then makes the layer under another name and gives it its own only once it is on disk,
     /// so a power loss never leaves a half-made layer under that name.
-    async fn make(&self, image: &Image, project: &Path, mke2fs: &Path) -> io::Result<()> {
+    async fn make(&self, image: &Image, project: &Path, fresh: Fresh<'_>) -> io::Result<()> {
         let folder = self.folder();
         std::fs::create_dir_all(&folder)?;
         let canonical = project
@@ -175,7 +208,11 @@ impl ProjectLayer {
         File::open(&part)?.sync_all()?;
         std::fs::rename(&part, folder.join(META))?;
         let part = folder.join(format!("{LAYER}.part"));
-        format(mke2fs, &part).await?;
+        match fresh {
+            #[cfg(target_os = "linux")]
+            Fresh::Layer(mke2fs) => format(mke2fs, &part).await?,
+            Fresh::Clone(base) => clone(base, &part).await?,
+        }
         File::open(&part)?.sync_all()?;
         std::fs::rename(&part, self.layer())?;
         File::open(&folder)?.sync_all()
@@ -263,8 +300,30 @@ impl Drop for Held {
     }
 }
 
+/// Clones `base` to `path`, readable by this user only. std's copy clones on APFS, so it takes no space until the guest
+/// writes. Nothing is left on failure.
+pub(super) async fn clone(base: &Path, path: &Path) -> io::Result<()> {
+    // A file in the way would make the clone fail and std fall back to a full copy.
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let (from, to) = (base.to_path_buf(), path.to_path_buf());
+    let made = tokio::task::spawn_blocking(move || std::fs::copy(&from, &to))
+        .await
+        .map_err(io::Error::other)
+        .and_then(|copied| copied)
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", base.display())))
+        .and_then(|_| std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)));
+    if made.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    made
+}
+
 /// Makes an empty ext4 layer at `path` with the host's `mke2fs`, readable by this user only. Nothing is left on
 /// failure.
+#[cfg(target_os = "linux")]
 pub(super) async fn format(mke2fs: &Path, path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -346,6 +405,91 @@ pub fn take_image_notice(projects: &Path) -> bool {
 }
 
 #[cfg(test)]
+mod clone_tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    fn image(snapshot: &str) -> Image {
+        Image {
+            file: format!("image-{snapshot}.ext4"),
+            snapshot: snapshot.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cloned_disk_is_kept_until_the_image_changes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).expect("mkdir");
+        let (old, new) = (dir.path().join("old.ext4"), dir.path().join("new.ext4"));
+        std::fs::write(&old, "old image").expect("writes");
+        std::fs::write(&new, "new image").expect("writes");
+        let kept = ProjectLayer::new(&dir.path().join("projects"), &project);
+        let first = image("20261130T000000Z");
+
+        let disk = kept
+            .prepare_clone(&first, &project, &old)
+            .await
+            .expect("cloned");
+        assert_eq!(std::fs::read_to_string(&disk).expect("reads"), "old image");
+        assert_eq!(
+            std::fs::metadata(&disk).expect("stat").mode() & 0o777,
+            0o600
+        );
+        std::fs::write(&disk, "installed").expect("the guest writes");
+        let again = kept
+            .prepare_clone(&first, &project, &old)
+            .await
+            .expect("kept");
+        assert_eq!(std::fs::read_to_string(&again).expect("reads"), "installed");
+
+        let later = kept
+            .prepare_clone(&image("20261201T000000Z"), &project, &new)
+            .await
+            .expect("cloned anew");
+        assert_eq!(std::fs::read_to_string(&later).expect("reads"), "new image");
+        assert_eq!(
+            kept.meta().expect("ok").expect("meta").snapshot,
+            "20261201T000000Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clone_that_fails_leaves_nothing_and_a_locked_disk_is_not_deleted() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).expect("mkdir");
+        let kept = ProjectLayer::new(&dir.path().join("projects"), &project);
+        let first = image("20261130T000000Z");
+        let missing = dir.path().join("no-such-image.ext4");
+        let error = kept
+            .prepare_clone(&first, &project, &missing)
+            .await
+            .expect_err("no image");
+        assert!(error.to_string().contains("no-such-image"), "{error}");
+        assert!(!kept.layer().exists());
+
+        let base = dir.path().join("base.ext4");
+        std::fs::write(&base, "image").expect("writes");
+        kept.prepare_clone(&first, &project, &base)
+            .await
+            .expect("cloned");
+        // The launcher holds this lock while its VM runs.
+        let vm = File::options()
+            .read(true)
+            .write(true)
+            .open(kept.layer())
+            .expect("opens");
+        vm.try_lock().expect("locks");
+        let busy = kept.delete().expect_err("in use");
+        assert_eq!(busy.kind(), io::ErrorKind::ResourceBusy);
+        vm.unlock().expect("unlocks");
+        kept.delete().expect("deleted");
+        assert!(!kept.layer().exists());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

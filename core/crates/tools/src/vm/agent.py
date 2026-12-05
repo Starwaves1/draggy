@@ -19,8 +19,9 @@ import sys
 import threading
 
 PROJECT = "/mnt/project"
-# The layer disk Linux attaches, where it is mounted, and the view commands get: the read-only image with the layer
-# on top. Without a layer (macOS for now), commands run on the root disk.
+# The layer disk the host attaches, where it is mounted, and the view commands get: the read-only image with the layer
+# on top. A Mac's guest has no overlayfs, so its layer is a whole clone of the image and is the view itself. Without a
+# layer, commands run on the root disk.
 LAYER_DEVICE, LAYER, ROOT = "/dev/vdb", "/mnt/layer", "/mnt/root"
 # The devices a command may open. Not the disks, so no command can write the layer below its file system.
 DEVICES = ("null", "zero", "full", "random", "urandom", "tty")
@@ -147,9 +148,13 @@ def build_view():
     mount("none", "/", None, flags=MS_REC | MS_PRIVATE)
     mount(LAYER_DEVICE, LAYER, "ext4", None, MS_NOSUID | MS_NODEV)
     trim(LAYER)
-    for name in ("upper", "work"):
-        os.makedirs(f"{LAYER}/{name}", exist_ok=True)
-    mount("overlay", ROOT, "overlay", f"lowerdir=/,upperdir={LAYER}/upper,workdir={LAYER}/work", MS_NOSUID | MS_NODEV)
+    if os.path.isdir(LAYER + "/usr"):
+        mount(LAYER, ROOT, None, flags=MS_BIND)
+    else:
+        for name in ("upper", "work"):
+            os.makedirs(f"{LAYER}/{name}", exist_ok=True)
+        mount("overlay", ROOT, "overlay", f"lowerdir=/,upperdir={LAYER}/upper,workdir={LAYER}/work",
+              MS_NOSUID | MS_NODEV)
     # Mounted now, so their device files can go: nothing the kernel starts later finds the disks either.
     for disk in ("/dev/vda", LAYER_DEVICE):
         os.unlink(disk)
@@ -292,7 +297,7 @@ def run_root(body, out, err, status, cancel):
             os._exit(0)
         signal.signal(signal.SIGCHLD, signal.SIG_DFL)
         mount("none", "/", None, flags=MS_REC | MS_PRIVATE)
-        # Read-only where the view's /proc is, which macOS's boot without a layer leaves as it is.
+        # Read-only where the view's /proc is, which a boot without a layer leaves as it is.
         locked = [name for name in READ_ONLY_PROC if os.path.exists(f"/proc/{name}")
                   and os.statvfs(f"/proc/{name}").f_flag & os.ST_RDONLY]
         mount("proc", "/proc", "proc", None, SHARE)

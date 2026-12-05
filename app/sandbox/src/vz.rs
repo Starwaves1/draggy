@@ -1,6 +1,7 @@
 //! Boots a Virtualization framework VM from a JSON spec and bridges Unix sockets and its vsock both ways. Only this
 //! launcher has the framework's entitlement, never the app. A guest kernel panic ends it, as the VM restarts and strands runs.
 
+use std::fs::{File, TryLockError};
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::{BorrowedFd, IntoRawFd};
@@ -8,7 +9,7 @@ use std::os::raw::c_int;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Condvar, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::{run_on_main, MainThreadBound};
@@ -26,6 +27,9 @@ pub struct VzSpec {
     pub initramfs: String,
     pub root_disk: String,
     pub root_read_only: bool,
+    /// A project's writable disk, attached as the second disk. Locked so only one VM writes it.
+    #[serde(default)]
+    pub layer: Option<String>,
     pub vcpus: u8,
     pub ram_mib: u32,
     pub project: String,
@@ -93,6 +97,103 @@ extern "C" {
     fn umask(mask: u16) -> u16;
     fn getrlimit(resource: c_int, limit: *mut RLimit) -> c_int;
     fn setrlimit(resource: c_int, limit: *const RLimit) -> c_int;
+    fn getattrlist(
+        path: *const std::ffi::c_char,
+        list: *mut AttrList,
+        buffer: *mut u8,
+        size: usize,
+        options: u64,
+    ) -> c_int;
+}
+
+/// Exit code when another VM has a writable disk open; core reads it as `SandboxError::InUse`.
+pub const IN_USE: i32 = 75;
+/// How long a locked disk is retried, as when the VM before has been killed and is still exiting.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Locks a writable disk with flock while the launcher lives, as the Linux launcher does, so two VMs never write one
+/// project's disk and core can tell the disk is in use.
+fn lock_disk(path: &str) -> Result<File, String> {
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| format!("disk {path}: {error}"))?;
+    let waited = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if waited.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(TryLockError::WouldBlock) => {
+                let _ = writeln!(io::stderr(), "sandbox: another VM has {path} open");
+                std::process::exit(IN_USE)
+            }
+            Err(TryLockError::Error(error)) => return Err(format!("locking {path}: {error}")),
+        }
+    }
+}
+
+/// struct attrlist in sys/attr.h.
+#[repr(C)]
+struct AttrList {
+    bitmapcount: u16,
+    reserved: u16,
+    commonattr: u32,
+    volattr: u32,
+    dirattr: u32,
+    fileattr: u32,
+    forkattr: u32,
+}
+
+const ATTR_BIT_MAP_COUNT: u16 = 5;
+const ATTR_CMN_RETURNED_ATTRS: u32 = 0x8000_0000;
+/// With FSOPT_ATTR_CMN_EXTENDED, asked for in `forkattr`.
+const ATTR_CMNEXT_PRIVATESIZE: u32 = 0x0000_0008;
+const FSOPT_NOFOLLOW: u64 = 0x0000_0001;
+const FSOPT_ATTR_CMN_EXTENDED: u64 = 0x0000_0020;
+
+/// The bytes of `path` that no clone or snapshot shares, which deleting it would free. `st_blocks` counts the blocks
+/// an APFS clone shares with the file it came from, so a project's kept disk would look as large as the image.
+pub fn private_size(path: &str) -> Result<u64, String> {
+    let c_path = std::ffi::CString::new(path).map_err(|error| format!("{path}: {error}"))?;
+    let mut list = AttrList {
+        bitmapcount: ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: ATTR_CMN_RETURNED_ATTRS,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: ATTR_CMNEXT_PRIVATESIZE,
+    };
+    // The length, the five returned attribute groups, then the off_t.
+    let mut buffer = [0u8; 32];
+    // SAFETY: the path is NUL-terminated and the buffer's length is passed with it.
+    let result = unsafe {
+        getattrlist(
+            c_path.as_ptr(),
+            &mut list,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            FSOPT_NOFOLLOW | FSOPT_ATTR_CMN_EXTENDED,
+        )
+    };
+    if result != 0 {
+        return Err(format!("{path}: {}", io::Error::last_os_error()));
+    }
+    let word = |at: usize| {
+        u32::from_ne_bytes([buffer[at], buffer[at + 1], buffer[at + 2], buffer[at + 3]])
+    };
+    // The returned groups name what this file system answered: commonattr, volattr, dirattr, fileattr, forkattr.
+    if word(20) & ATTR_CMNEXT_PRIVATESIZE == 0 {
+        return Err(format!(
+            "{path}: the file system does not report a private size"
+        ));
+    }
+    let mut size = [0u8; 8];
+    size.copy_from_slice(&buffer[24..32]);
+    u64::try_from(i64::from_ne_bytes(size)).map_err(|error| format!("{path}: {error}"))
 }
 
 struct Machine {
@@ -225,7 +326,8 @@ pub fn validate(spec: &VzSpec) -> Result<(), String> {
         ("initramfs", &spec.initramfs),
         ("root disk", &spec.root_disk),
     ];
-    for (what, path) in files {
+    let layer = spec.layer.iter().map(|path| ("layer", path));
+    for (what, path) in files.into_iter().chain(layer) {
         let meta = std::fs::metadata(path).map_err(|error| format!("{what} {path}: {error}"))?;
         if !meta.is_file() {
             return Err(format!("{what} {path}: not a file"));
@@ -299,25 +401,25 @@ fn configure(
             console,
         )]));
 
-        let disk = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
-            VZDiskImageStorageDeviceAttachment::alloc(),
-            &url(&spec.root_disk),
-            spec.root_read_only,
-        )
-        .map_err(|error| {
-            format!(
-                "root disk {}: {}",
-                spec.root_disk,
-                error.localizedDescription()
+        // The guest names them vda and vdb in this order.
+        let disks = [(&spec.root_disk, spec.root_read_only)]
+            .into_iter()
+            .chain(spec.layer.iter().map(|layer| (layer, false)));
+        let mut blocks = Vec::new();
+        for (path, read_only) in disks {
+            let disk = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
+                VZDiskImageStorageDeviceAttachment::alloc(),
+                &url(path),
+                read_only,
             )
-        })?;
-        let block = VZVirtioBlockDeviceConfiguration::initWithAttachment(
-            VZVirtioBlockDeviceConfiguration::alloc(),
-            &disk,
-        );
-        config.setStorageDevices(&NSArray::from_retained_slice(&[Retained::into_super(
-            block,
-        )]));
+            .map_err(|error| format!("disk {path}: {}", error.localizedDescription()))?;
+            let block = VZVirtioBlockDeviceConfiguration::initWithAttachment(
+                VZVirtioBlockDeviceConfiguration::alloc(),
+                &disk,
+            );
+            blocks.push(Retained::into_super(block));
+        }
+        config.setStorageDevices(&NSArray::from_retained_slice(&blocks));
 
         let share = |tag: &str, path: &str, read_only: bool| {
             let device = VZVirtioFileSystemDeviceConfiguration::initWithTag(
@@ -610,6 +712,16 @@ fn listen(
 /// Boots the VM and serves the socket. Returns only on an error; otherwise the process exits when the VM ends.
 pub fn run(spec: &VzSpec) -> Result<(), String> {
     validate(spec)?;
+    // Held until the process ends, which run never returns before.
+    let writable = [
+        (!spec.root_read_only).then_some(&spec.root_disk),
+        spec.layer.as_ref(),
+    ];
+    let _locks = writable
+        .into_iter()
+        .flatten()
+        .map(|path| lock_disk(path))
+        .collect::<Result<Vec<_>, _>>()?;
     let mtm = MainThreadMarker::new().ok_or("the VM must start on the main thread")?;
     watch_parent();
     let runs = run_slots(raise_descriptor_limit(), spec.proxy.is_some());
@@ -675,6 +787,7 @@ mod tests {
             initramfs: file.clone(),
             root_disk: file,
             root_read_only: true,
+            layer: None,
             vcpus: 1,
             ram_mib: 512,
             project: folder.clone(),
@@ -740,6 +853,51 @@ mod tests {
         assert_eq!(run_slots(256, false), 64);
         assert_eq!(run_slots(OPEN_MAX, true), MAX_RUNS);
         assert_eq!(run_slots(0, true), 1);
+    }
+
+    #[test]
+    fn a_missing_layer_is_named() {
+        let dir = std::env::temp_dir().join(format!("draggy-vz-layer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut spec = spec(&dir);
+        spec.layer = Some(dir.join("none.ext4").to_string_lossy().into_owned());
+        let error = validate(&spec).expect_err("refused");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(error.starts_with("layer "), "{error}");
+    }
+
+    #[test]
+    fn a_clone_owns_only_the_blocks_written_to_it() {
+        let dir = std::env::temp_dir().join(format!("draggy-vz-private-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let image = dir.join("image");
+        let clone = dir.join("clone");
+        let data: Vec<u8> = (0..4u32 << 20)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        std::fs::write(&image, &data).expect("writes");
+        File::open(&image)
+            .expect("opens")
+            .sync_all()
+            .expect("syncs");
+        let path = |file: &std::path::Path| file.to_string_lossy().into_owned();
+        let alone = private_size(&path(&image)).expect("APFS answers");
+        // std's copy clones on APFS.
+        std::fs::copy(&image, &clone).expect("clones");
+        let shared = private_size(&path(&clone)).expect("APFS answers");
+        let written = File::options().write(true).open(&clone).expect("opens");
+        std::io::Write::write_all(&mut &written, &data[..1 << 20]).expect("writes");
+        written.sync_all().expect("syncs");
+        let owned = private_size(&path(&clone)).expect("APFS answers");
+        let missing = private_size(&path(&dir.join("none")));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(alone >= 4 << 20, "{alone}");
+        assert!(
+            shared < 64 << 10,
+            "a fresh clone shares its blocks: {shared}"
+        );
+        assert!((1 << 20..2 << 20).contains(&owned), "{owned}");
+        assert!(missing.is_err());
     }
 
     #[test]
