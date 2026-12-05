@@ -111,9 +111,10 @@ pub const IN_USE: i32 = 75;
 /// How long a locked disk is retried, as when the VM before has been killed and is still exiting.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// Locks a writable disk with flock while the launcher lives, as the Linux launcher does, so two VMs never write one
-/// project's disk and core can tell the disk is in use.
-fn lock_disk(path: &str) -> Result<File, String> {
+/// Exits with `IN_USE` when another VM has a writable disk open. The framework locks each disk itself while its VM
+/// runs, exclusively when writable, and refuses to start on a disk another file holds any lock on, so the launcher
+/// tests the lock and lets it go. The framework's lock is one other processes see, as core's probes do.
+fn check_free(path: &str) -> Result<(), String> {
     let file = File::options()
         .read(true)
         .write(true)
@@ -122,17 +123,29 @@ fn lock_disk(path: &str) -> Result<File, String> {
     let waited = Instant::now();
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => {
+                return file
+                    .unlock()
+                    .map_err(|error| format!("unlocking {path}: {error}"))
+            }
             Err(TryLockError::WouldBlock) if waited.elapsed() < LOCK_WAIT => {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(TryLockError::WouldBlock) => {
-                let _ = writeln!(io::stderr(), "sandbox: another VM has {path} open");
-                std::process::exit(IN_USE)
-            }
+            Err(TryLockError::WouldBlock) => in_use(path),
             Err(TryLockError::Error(error)) => return Err(format!("locking {path}: {error}")),
         }
     }
+}
+
+/// Whether another process holds a lock on `path`, as another VM's framework does on its writable disk.
+fn held_elsewhere(path: &str) -> bool {
+    File::open(path)
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+fn in_use(path: &str) -> ! {
+    let _ = writeln!(io::stderr(), "sandbox: another VM has {path} open");
+    std::process::exit(IN_USE)
 }
 
 /// struct attrlist in sys/attr.h.
@@ -712,16 +725,17 @@ fn listen(
 /// Boots the VM and serves the socket. Returns only on an error; otherwise the process exits when the VM ends.
 pub fn run(spec: &VzSpec) -> Result<(), String> {
     validate(spec)?;
-    // Held until the process ends, which run never returns before.
-    let writable = [
+    let writable: Vec<String> = [
         (!spec.root_read_only).then_some(&spec.root_disk),
         spec.layer.as_ref(),
-    ];
-    let _locks = writable
-        .into_iter()
-        .flatten()
-        .map(|path| lock_disk(path))
-        .collect::<Result<Vec<_>, _>>()?;
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect();
+    for path in &writable {
+        check_free(path)?;
+    }
     let mtm = MainThreadMarker::new().ok_or("the VM must start on the main thread")?;
     watch_parent();
     let runs = run_slots(raise_descriptor_limit(), spec.proxy.is_some());
@@ -758,6 +772,10 @@ pub fn run(spec: &VzSpec) -> Result<(), String> {
     let started = RcBlock::new(move |error: *mut NSError| {
         // SAFETY: the framework passes a live error or null.
         if let Some(error) = unsafe { error.as_ref() } {
+            // Another VM that started since the check holds the disk, and the framework names no reason for it.
+            if let Some(path) = writable.iter().find(|path| held_elsewhere(path)) {
+                in_use(path);
+            }
             fail(&format!(
                 "the VM did not start: {}",
                 error.localizedDescription()
@@ -843,6 +861,24 @@ mod tests {
             ..spec(&dir)
         };
         assert!(validate(&file_as_git).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disk_counts_as_held_only_while_another_file_locks_it() {
+        let dir = std::env::temp_dir().join(format!("draggy-vz-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let disk = dir.join("layer.ext4");
+        std::fs::write(&disk, b"").expect("writes");
+        let path = disk.to_string_lossy().into_owned();
+        assert!(!held_elsewhere(&path));
+        assert!(check_free(&path).is_ok());
+        // The check let its lock go, as the framework refuses a disk any file holds a lock on.
+        let vm = File::open(&disk).expect("opens");
+        vm.try_lock().expect("the check left no lock");
+        assert!(held_elsewhere(&path));
+        vm.unlock().expect("unlocks");
+        assert!(!held_elsewhere(&path));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
