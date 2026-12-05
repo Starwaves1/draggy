@@ -1,8 +1,9 @@
 //! The macOS backend: a VM booted by Apple's Virtualization framework. The framework needs an entitlement, so the
 //! launcher (`draggy-sandbox --vz`, app/sandbox) runs it as a child and core holds no unsafe code.
 
+use std::fs::{File, TryLockError};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(20);
 const IN_USE_EXIT: i32 = 75;
 /// How long a failed start waits for the launcher's output pipes to close.
 const LOG_WAIT: Duration = Duration::from_secs(2);
+/// How long a stop waits for the framework to let go of the writable disks.
+const RELEASE_WAIT: Duration = Duration::from_secs(5);
 
 /// Where the pieces come from. Nothing ships them yet, so the caller names each one.
 #[derive(Clone, Debug)]
@@ -39,7 +42,7 @@ pub struct VzConfig {
     /// The sandbox image as an ext4 file. A writable disk must not be shared by two VMs at once.
     pub root_disk: PathBuf,
     pub root_read_only: bool,
-    /// A writable disk the agent runs commands on, attached second, which the launcher locks like a writable root.
+    /// A writable disk the agent runs commands on, attached second, which the framework locks like a writable root.
     pub layer: Option<PathBuf>,
 }
 
@@ -56,6 +59,8 @@ pub struct VzSandbox {
     /// The proxy's accept loop when the network is on. Dropping it ends the loop and every connection it serves.
     _proxy: JoinSet<()>,
     dir: VmDir,
+    /// The disks the framework locks for writing while the VM runs.
+    writable: Vec<PathBuf>,
 }
 
 impl Sandbox for VzSandbox {
@@ -110,12 +115,18 @@ impl Sandbox for VzSandbox {
             .map_err(boot)?;
         spawn::adopt(child.id());
         let drained = drain(&mut child, &log);
+        let writable = (!config.root_read_only)
+            .then_some(config.root_disk)
+            .into_iter()
+            .chain(config.layer)
+            .collect();
         let mut vm = Self {
             child,
             socket,
             network: config.vm.network,
             _proxy: proxy,
             dir,
+            writable,
         };
         let started = Instant::now();
         while started.elapsed() < BOOT_TIMEOUT {
@@ -166,7 +177,24 @@ impl Sandbox for VzSandbox {
             spawn::kill_tree(pid, false).await;
         }
         let _ = self.child.wait().await;
+        released(&self.writable).await;
     }
+}
+
+/// Waits until no process holds a lock on `disks`. The framework's own VM process holds them and ends a moment after
+/// the launcher, so without this a reset right after a stop finds the disk in use.
+async fn released(disks: &[PathBuf]) {
+    let started = Instant::now();
+    for disk in disks {
+        while held(disk) && started.elapsed() < RELEASE_WAIT {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+fn held(path: &Path) -> bool {
+    File::open(path)
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
 impl VzSandbox {
@@ -254,6 +282,24 @@ mod tests {
         };
         let error = VzSandbox::start(config).await.err().expect("no VM");
         assert!(matches!(error, SandboxError::InUse), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_stop_waits_until_the_disk_is_let_go() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let disk = dir.path().join("layer.ext4");
+        std::fs::write(&disk, "").expect("writes");
+        let vm = File::open(&disk).expect("opens");
+        vm.try_lock().expect("the VM process's lock");
+        let exiting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            vm.unlock().expect("unlocks");
+        });
+        let started = Instant::now();
+        released(std::slice::from_ref(&disk)).await;
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert!(!held(&disk));
+        exiting.join().expect("joins");
     }
 
     #[tokio::test]
