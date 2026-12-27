@@ -46,11 +46,9 @@ jobs:
         working-directory: app
         run: |
           failed=0
-          for flow in scripts/walk/flows/*.flow; do
-            name=$(basename "$flow" .flow)
-            [ "$name" = no-model-yet ] && continue
-            node scripts/walk-mac.mjs "$flow" --app ../draggy-app/draggy --out "../walks/$name" || failed=1
-          done
+          while read -r name; do
+            node scripts/walk-mac.mjs "scripts/walk/flows/$name.flow" --app ../draggy-app/draggy --out "../walks/$name" < /dev/null || failed=1
+          done < ../walk-now.txt
           exit $failed
       - uses: actions/upload-artifact@v7
         if: always()
