@@ -7,6 +7,8 @@ export function installShell(seed) {
     sessionStorage.setItem("walk", "1");
     if (seed.settings) localStorage.setItem("draggy_settings", seed.settings);
   }
+  const realMedia = window.matchMedia.bind(window);
+  window.matchMedia = (query) => realMedia(query.replace(/\((any-)?(hover: ?hover|pointer: ?fine)\)/g, "(min-width: 0px)"));
   const callbacks = new Map();
   const listeners = new Map();
   const staged = new Map();
@@ -133,16 +135,12 @@ export function installEyes() {
     const all = controls().filter(({ element }) => kind !== "field" || element.matches("input,textarea,[contenteditable=true]"));
     // A person goes by the hint a field shows, a screen reader by its name.
     const named = (test) => all.filter(({ element, about }) => test(about.name.toLowerCase()) || test(squash(element.placeholder).toLowerCase())).map(({ element }) => element);
-    let hits = named((text) => text === wanted);
+    let hits = kind === "text" ? withText(wanted) : named((text) => text === wanted);
     if (hits.length === 0) hits = named((text) => text.startsWith(wanted));
     if (hits.length === 0) hits = named((text) => text.includes(wanted));
-    if (hits.length === 0) {
-      const texts = withText(wanted);
-      if (texts.length > 0 && kind !== "text") return { problem: `"${name}" is there as text, but it is nothing a person can click` };
-      hits = texts;
-    }
+    if (hits.length === 0 && withText(wanted).length > 0) return { problem: `"${name}" is there as text, but it is nothing a person can click` };
     if (hits.length === 0) return { problem: `nothing called "${name}" is on the screen`, retry: true };
-    if (hits.length > 1 && nth === undefined && kind !== "text") return { problem: `${hits.length} things are called "${name}", say which: first, 2nd, last` };
+    if (hits.length > 1 && nth === undefined) return { problem: `${hits.length} things are called "${name}", say which: first, 2nd, last` };
     const element = hits.at(nth ?? 0);
     if (!element) return { problem: `there are only ${hits.length} called "${name}"` };
     if (element.disabled || element.getAttribute("aria-disabled") === "true") return { problem: `"${name}" is switched off`, retry: true };

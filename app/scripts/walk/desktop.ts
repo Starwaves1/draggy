@@ -264,6 +264,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     },
     files: {
       list: () => ({ success: true, entries: [] }),
+      read: (_workspace, path) => ({ success: false, error: `${path} does not exist.` }),
       checkpoints: () => ({ success: true, checkpoints: [] }),
       checkpointsHeld: () => ({ success: true, held: [] }),
       checkpointStatus: () => ({ success: true, states: [] }),

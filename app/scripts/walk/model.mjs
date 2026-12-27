@@ -19,6 +19,8 @@ export function createModel(replies) {
   function next(body) {
     const messages = body.messages ?? [];
     const last = messages.at(-1) ?? {};
+    // After an answer the app has a local model read the chat ahead, for one token. That is no question of the person's.
+    if (body.max_tokens === 1) return { say: "." };
     const plan = planned.shift();
     const reply = plan ?? { say: last.role === "tool" ? "Done." : `The flow has no reply left, so this is the stand-in's own. You wrote: ${textOf(last.content).slice(-200)}` };
     asked.push({
@@ -33,17 +35,17 @@ export function createModel(replies) {
     if (reply.call && !(body.tools ?? []).some((tool) => tool.function?.name === reply.call.name)) {
       asked.at(-1).problem = `the app offered no tool ${reply.call.name}, only: ${(body.tools ?? []).map((tool) => tool.function?.name).join(", ") || "none"}`;
     }
-    return reply;
+    return { ...reply, record: asked.at(-1) };
   }
 
   /** Writes `reply` as server-sent events. Ends early when the reader leaves, as after Stop. */
   async function stream(reply, response) {
-    const record = asked.at(-1);
+    const record = reply.record;
     const pace = PACE[reply.slow ? "slow" : "normal"];
     let gone = false;
     response.on("close", () => {
       gone = !response.writableEnded;
-      if (gone) record.stopped = true;
+      if (gone && record) record.stopped = true;
     });
     const send = (delta, finish = null, more = {}) =>
       response.write(`data: ${JSON.stringify({ id: "walk", object: "chat.completion.chunk", model: MODEL_ID, choices: [{ index: 0, delta, finish_reason: finish }], ...more })}\n\n`);

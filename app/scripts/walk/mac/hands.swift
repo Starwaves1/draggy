@@ -43,12 +43,13 @@ func look() -> [String: Any] {
       let value = text(element, "AXValue")
       if !value.isEmpty { texts.append(["text": value, "box": place]) }
     }
-    if visible, controlRoles.contains(role) {
+    // The window's own three buttons are the Mac's, not the app's.
+    if visible, controlRoles.contains(role), !["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"].contains(text(element, "AXSubrole")) {
       let own = [text(element, "AXTitle"), text(element, "AXDescription"), text(element, "AXPlaceholderValue")].first { !$0.isEmpty }
       let kind = text(element, "AXRoleDescription")
       var control: [String: Any] = ["role": kind.isEmpty ? role : kind, "name": own ?? words(element), "box": place, "field": role == "AXTextField" || role == "AXTextArea"]
       if get(element, "AXEnabled") as? Bool == false { control["disabled"] = true }
-      if role == "AXTextField" || role == "AXTextArea", case let value = text(element, "AXValue"), !value.isEmpty { control["value"] = value }
+      if ["AXTextField", "AXTextArea", "AXPopUpButton", "AXComboBox"].contains(role), case let value = text(element, "AXValue"), !value.isEmpty { control["value"] = value }
       if (role == "AXCheckBox" || role == "AXRadioButton" || role == "AXSwitch"), (get(element, "AXValue") as? NSNumber)?.intValue == 1 { control["checked"] = true }
       controls.append(control)
     }
