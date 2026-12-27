@@ -11,7 +11,8 @@ async function inApp() {
   const report = { offered: (await api.catalog()).filter((one) => one.kind === "account").map(({ id, download }) => ({ id, download })), tries: [] };
   for (const { id: type } of report.offered) {
     const added = await api.add({ type });
-    const id = added.instance.id;
+    // The screens may have added this account already, and there is only one of each.
+    const id = added.instance?.id ?? type;
     const steps = [];
     let atPage;
     const page = new Promise((resolve) => { atPage = resolve; });
