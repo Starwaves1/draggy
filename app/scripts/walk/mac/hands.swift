@@ -1,6 +1,7 @@
 // Eyes and hands for a walk in the real app on a Mac. Reads one JSON command per line and answers with one JSON line.
 // It uses only what macOS offers to every accessibility tool, so the app needs no test hook.
 //   swiftc -O hands.swift -o hands && ./hands <pid of the app>
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -145,7 +146,7 @@ func watch(_ limit: Double, _ act: () -> Void) -> [String: Any] {
 }
 
 /// Drags a file out of the Finder's window, which is put beside the app first, and lets go of it at `target`.
-func drag(_ name: String, _ finder: pid_t, _ target: CGPoint) -> [String: Any] {
+func drag(_ name: String, _ finder: pid_t, _ target: CGPoint, _ picture: String) -> [String: Any] {
   let other = AXUIElementCreateApplication(finder)
   guard let shelf = (get(other, "AXWindows") as? [AXUIElement])?.first else { return ["problem": "the Finder has no window"] }
   var origin = CGPoint(x: 1320, y: 40), size = CGSize(width: 580, height: 600)
@@ -178,6 +179,14 @@ func drag(_ name: String, _ finder: pid_t, _ target: CGPoint) -> [String: Any] {
     usleep(25_000)
   }
   usleep(500_000)
+  // The file hangs on the pointer now: a picture of that, and the Mac's own word for what is being dragged.
+  let shot = try? Process.run(URL(fileURLWithPath: "/usr/sbin/screencapture"), arguments: ["-x", "-C", picture])
+  shot?.waitUntilExit()
+  let carried = (NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).map(\.lastPathComponent)
+  guard carried == [name] else {
+    mouse(.leftMouseUp, target)
+    return ["problem": "the pointer carried \(carried), not \(name)"]
+  }
   return watch(4000) { mouse(.leftMouseUp, target) }
 }
 
@@ -194,6 +203,11 @@ func answer(_ command: [String: Any]) -> [String: Any] {
       AXUIElementSetAttributeValue(top, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!)
     }
     return [:]
+  case "back":
+    return watch(limit) {
+      AXUIElementSetAttributeValue(app, "AXHidden" as CFString, kCFBooleanFalse)
+      AXUIElementSetAttributeValue(app, "AXFrontmost" as CFString, kCFBooleanTrue)
+    }
   case "move", "click":
     let at = CGPoint(x: command["x"] as! Double, y: command["y"] as! Double)
     mouse(.mouseMoved, at)
@@ -201,7 +215,7 @@ func answer(_ command: [String: Any]) -> [String: Any] {
     if command["do"] as? String == "move" { return [:] }
     return watch(limit) { mouse(.leftMouseDown, at); usleep(30_000); mouse(.leftMouseUp, at) }
   case "drag":
-    return drag(command["name"] as! String, pid_t(command["finder"] as! Int), CGPoint(x: command["x"] as! Double, y: command["y"] as! Double))
+    return drag(command["name"] as! String, pid_t(command["finder"] as! Int), CGPoint(x: command["x"] as! Double, y: command["y"] as! Double), command["picture"] as! String)
   case "scroll":
     return watch(limit) { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(command["by"] as! Double), wheel2: 0, wheel3: 0)!.post(tap: .cghidEventTap) }
   case "press":
