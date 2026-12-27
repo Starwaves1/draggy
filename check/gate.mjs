@@ -6,6 +6,7 @@ import { App, picture, sh, sleep } from "./app.mjs";
 const out = path.resolve("out"), app = process.argv[2];
 mkdirSync(out, { recursive: true });
 setTimeout(() => { note("stopped after 8 minutes"); process.exit(0); }, 8 * 60_000).unref();
+process.on("unhandledRejection", (error) => note(`unhandled: ${error.message}`));
 const note = (line) => { console.log(line); appendFileSync(path.join(out, "gate.md"), `${line}\n`); };
 /** A program of the Mac's own, found by its name. */
 class Part extends App {
@@ -30,11 +31,12 @@ if (await dialog.waitFor(200, "Not Opened")) {
   sh('open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"');
   if (await settings.waitFor(40, "Open Anyway")) {
     await keep("02-privacy-and-security", settings);
-    await settings.click("Open Anyway"); await sleep(5000);
+    // System Settings gives no more answers while the question is open.
+    settings.click("Open Anyway").catch(() => {}); await sleep(9000);
     await keep("03-open-anyway", dialog);
-    await dialog.click("Open Anyway", { tries: 6 }).catch((error) => note(error.message)); await sleep(6000);
+    dialog.click("Open Anyway", { tries: 6 }).catch((error) => note(error.message)); await sleep(12_000);
     await keep("04-password", password);
-    await dialog.press("Escape").catch(() => {}); await sleep(2000);
+    sh("killall SecurityAgent");
   } else await keep("02-privacy-and-security", settings);
 } else await keep("01-first-double-click", dialog);
 sh('killall "System Settings" SecurityAgent CoreServicesUIAgent; pkill -9 -f "Draggy Try.app/Contents/MacOS"'); await sleep(4000);

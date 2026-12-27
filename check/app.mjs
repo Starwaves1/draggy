@@ -42,7 +42,7 @@ export class App {
   }
   async front() {
     sh(`open "${this.bundle}"`);
-    await this.ask({ do: "front", width: 1280, height: 800 });
+    await this.ask({ do: "front", width: 1000, height: 700 });
     await sleep(800);
   }
   async words() {
