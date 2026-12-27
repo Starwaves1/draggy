@@ -1,5 +1,9 @@
-mac-documents
-mac-made-files
-mac-project
 mac-drop-a-file
 mac-told-when-ready
+mac-made-files
+mac-project
+mac-phone-and-library
+mac-voice
+mac-plan-first
+mac-research
+mac-save-a-chat

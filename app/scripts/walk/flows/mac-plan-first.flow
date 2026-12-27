@@ -1,0 +1,42 @@
+# Let it plan first, then work, and go back
+// rows 92, 52, 93, 94, 96
+model: call read_file {"path":"index.html"}
+model: call update_plan {"steps":"[ ] Add a contact line\n[ ] Make the heading green"}
+model: say "Here is my plan: first a contact line, then a green heading. Shall I start?"
+model: call edit_file {"path":"index.html","find":"<h1>Corner Bakery</h1>","replace":"<h1>Corner Bakery</h1>\n    <p>Call us: 555 0100</p>"}
+model: call edit_file {"path":"style.css","find":"color: brown;","replace":"color: green;"}
+model: say "Done: there is a contact line, and the heading is green."
+
+- click "Code"
+- click "Open a folder" and choose "bakery-site"
+- wait 2 seconds
+- click "Permissions"
+- wait 1 seconds
+- look
+- click "Plan only"
+- look
+- type "Add a contact line and make the heading green" into "Ask anything"
+- press Enter
+- wait for the answer
+- look
+- click "Proceed" if it is there
+- wait 3 seconds
+- look
+- click "Allow once" if it is there
+- wait 2 seconds
+- click "Allow once" if it is there
+- wait 3 seconds
+- look
+- hover first "Add a contact line and make"
+- wait 1 seconds
+- look
+- click "Rewind to here" if it is there
+- wait 2 seconds
+- look
+- press Escape
+- click "Project actions" if it is there
+- wait 1 seconds
+- look
+- click "New task in a worktree" if it is there
+- wait 3 seconds
+- look

@@ -1,0 +1,18 @@
+# Get a longer report with sources
+// row 65
+model: call start_research {"question":"How did lighthouses work before electricity?","sub_questions":"Fuels | Which fuels were used?\nLens | What did the Fresnel lens change?","depth":"quick"}
+model: call search_web {"query":"lighthouse fuels before electricity"}
+model: call read_url {"url":"https://en.wikipedia.org/wiki/Fresnel_lens"}
+model: call finish_research {}
+model: say "# Lighthouses before electricity\n\nThey burned wood, then oil, and the Fresnel lens made the light reach much further."
+model: say "That is the report."
+
+- type "Write me a report on how lighthouses worked before electricity" into "Ask anything"
+- press Enter
+- wait 5 seconds
+- look
+- click "Start research" if it is there
+- wait 10 seconds
+- look
+- wait 15 seconds
+- look

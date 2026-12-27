@@ -1,0 +1,29 @@
+# Talk with it, choose a voice, dictate a message
+// rows 75, 76, 23
+model: say "Good morning."
+
+- click "Settings"
+- click first "Talk"
+- wait 1 seconds
+- look
+- click "Voice" if it is there
+- wait 1 seconds
+- look
+- press Escape
+- press Escape
+- wait 1 seconds
+- click "Voice input"
+- wait 4 seconds
+- look
+- click "Voice input" if it is there
+- wait 5 seconds
+- look
+- press Escape
+- click first "Talk"
+- wait 2 seconds
+- look
+- click "Download voice pack" if it is there
+- wait 60 seconds
+- look
+- wait 45 seconds
+- look

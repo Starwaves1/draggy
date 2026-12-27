@@ -1,0 +1,36 @@
+# Find a chat by a word in it and save it as a PDF
+// rows 30, 35, 21
+model: say "For the soup you need two leeks, three potatoes and a little **nutmeg**."
+
+- type "What do I need for leek soup?" into "Ask anything"
+- press Enter
+- wait for the answer
+- click "New chat"
+- click "Search"
+- wait 1 seconds
+- type "nutmeg"
+- wait 2 seconds
+- look
+- press Enter
+- wait 1 seconds
+- see "three potatoes"
+- hover first "What do I need for leek soup?"
+- click first "Session actions"
+- click "Export…"
+- wait 1 seconds
+- look
+- click "PDF"
+- look
+- click "Save"
+- wait 3 seconds
+- look
+- press Enter
+- wait 5 seconds
+- look
+- press Escape
+- click "Settings"
+- click "Statistics"
+- wait 2 seconds
+- look
+- scroll down
+- look
