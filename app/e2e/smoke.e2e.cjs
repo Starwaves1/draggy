@@ -62,6 +62,12 @@ test("edits a file then Undo restores it", async () => {
   await submitText(app.page, "Please make the file now");
   const written = path.join(project, mock.FILE);
   await waitFor(() => fs.existsSync(written), { timeout: 60_000, label: "the file the agent wrote" });
+  const look = async (when) => console.log(`LOOK ${when} ` + JSON.stringify(await inPage(app.page, () => ({
+    text: document.body.innerText.slice(0, 3000),
+    buttons: [...document.querySelectorAll("button")].map((b) => `${b.textContent.trim().slice(0, 60)}|${b.getAttribute("aria-label") || ""}|${b.getAttribute("aria-expanded")}|${b.disabled}`),
+    turn: [...document.querySelectorAll("[data-testid=process-fold],[data-testid=edit-card],[role=alert]")].map((n) => n.outerHTML.slice(0, 1500)),
+  }))));
+  for (const ms of [0, 500, 2000, 4000]) { await sleep(ms); await look(`+${ms}`); }
   const clicked = await waitFor(
     () => inPage(app.page, () => {
       // The finished turn folds its file card; open it so the step's Undo shows.
@@ -73,7 +79,7 @@ test("edits a file then Undo restores it", async () => {
       return Boolean(undo);
     }),
     { timeout: 30_000, label: "the Undo button" },
-  );
+  ).catch(async (error) => { await look("missing"); throw error; });
   assert.ok(clicked);
   await waitFor(() => !fs.existsSync(written), { timeout: 15_000, label: "the file to be removed" });
 });
