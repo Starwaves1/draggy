@@ -31,7 +31,7 @@ export class App {
   }
   async attach() {
     this.hands?.kill();
-    this.hands = spawn(this.helper, [String(this.pid())], { stdio: ["pipe", "pipe", "inherit"] });
+    this.hands = spawn(this.helper, [String(this.pid())], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HANDS_BLIND: "1" } });
     this.replies = createInterface({ input: this.hands.stdout })[Symbol.asyncIterator]();
   }
   /** A window that is busy gives no answer for a while. Looking is tried again; a click or key has been sent by then. */
@@ -92,6 +92,15 @@ export class App {
   async type(text, field, tries) {
     await this.click(field, { field: true, tries });
     await this.ask({ do: "type", text });
+  }
+  /** Turns the wheel over a named control. */
+  async scroll(over, by) {
+    const { controls = [] } = await this.ask({ do: "look" });
+    const { box } = controls.find((one) => squash(one.name) === squash(over)) ?? {};
+    if (!box) throw new Error(`nothing called "${over}" to scroll over`);
+    await this.ask({ do: "move", x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    for (let n = 0; n < 5; n += 1) await this.ask({ do: "scroll", by: -by / 5 });
+    await sleep(600);
   }
   press(key) {
     return this.ask({ do: "press", key });

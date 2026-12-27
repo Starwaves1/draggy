@@ -103,10 +103,17 @@ await part("Its own names", async () => {
 });
 await part("Settings and model logos", async () => {
   await Try.press("Mod+,"); await sleep(1500); await shot(Try, "settings");
-  for (const page of ["Appearance", "Usage and costs", "Providers", "Models", "API", "Chat", "Code", "Web", "Documents", "Permissions"]) {
+  for (const page of ["Appearance", "Usage and costs", "Providers", "Models", "API", "Chat", "Code", "Web", "Documents", "Memory", "Extensions", "Permissions", "Sandbox"]) {
+    if (page === "Web") { await Try.scroll("Code", 900).catch((error) => say(`- ${error.message}`)); await shot(Try, "settings-lower-groups"); }
     await Try.click(page, { tries: 3 }).then(() => shot(Try, `settings-${page.toLowerCase().replaceAll(" ", "-")}`), (error) => say(`- ${page}: ${error.message}`));
   }
-  await Try.press("Escape"); await sleep(800);
+  await Try.scroll("Permissions", -1500).catch(() => {}); await Try.click("Models", { tries: 4 }).catch((error) => say(`- ${error.message}`));
+  for (const name of ["qwen", "gemma", "gpt-oss"]) {
+    await Try.type(name, "Search models").then(() => sleep(5000), (error) => say(`- ${name}: ${error.message}`));
+    await shot(Try, `logos-${name}`);
+    await Try.press("Mod+a"); await Try.press("Backspace");
+  }
+  await Try.click("Close", { tries: 3 }).catch(() => Try.press("Escape")); await sleep(800);
   await Try.click("stand-in", { tries: 4 }).then(() => shot(Try, "model-menu"), (error) => say(`- model menu: ${error.message}`));
   await Try.press("Escape");
 });
@@ -135,7 +142,8 @@ await part("Beside the released Draggy", async () => {
 });
 await part("A real answer from a small local model", async () => {
   await Try.open(); await sleep(2000);
-  await Try.press("Mod+,"); await sleep(1000); await Try.click("General").catch(() => {});
+  if (await Try.has("Skip setup")) { await Try.click("Skip setup"); await sleep(3000); }
+  await Try.click("Settings"); await sleep(1000); await Try.click("General").catch(() => {});
   await Try.click("Start setup", { tries: 20 }); await sleep(800); await shot(Try, "setup-again"); await Try.click("Restart"); await sleep(6000);
   await Try.attach(); await Try.until(40, "Welcome to Draggy"); await Try.front();
   await Try.click("Continue"); await Try.click("Continue"); await Try.click("On this computer"); await Try.click("Continue"); await sleep(4000);
