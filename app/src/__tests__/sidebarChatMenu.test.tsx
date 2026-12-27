@@ -88,6 +88,19 @@ describe("Sidebar chat menu", () => {
     expect(items).not.toContain(en.newGroup);
   });
 
+  it("shows how much of the chat's work is on screen, and changes it", () => {
+    const onChangeChatView = vi.fn();
+    const list = openMenu({ sessions: [{ ...sessions[0], view: "thinking" }], onChangeChatView });
+    const views = within(list).getAllByRole("menuitemradio");
+    expect(views.map((view) => [view.textContent, view.getAttribute("aria-checked")])).toEqual([
+      [en.transcriptNormal, "false"],
+      [en.transcriptThinking, "true"],
+      [en.transcriptVerbose, "false"],
+    ]);
+    fireEvent.click(views[2]);
+    expect(onChangeChatView).toHaveBeenCalledWith("s1", "verbose");
+  });
+
   it("has no exportSessionHint text left in any language", () => {
     for (const strings of Object.values(translations)) expect(strings).not.toHaveProperty("exportSessionHint");
   });
