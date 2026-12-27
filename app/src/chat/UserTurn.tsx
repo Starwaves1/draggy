@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { withoutControlChars } from "../utils";
-import { Button, Icon, IconButton, Lightbox } from "../ui";
+import { Button, IconButton, Lightbox } from "../ui";
+import { composing, modHeld } from "../ui/shortcuts";
+import { AttachedFile } from "./AttachedFile";
 import { looksLikeImage } from "./attachments";
 import { VideoTurnCard } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
@@ -49,8 +51,41 @@ export function UserTurn({
   const [editWidth, setEditWidth] = useState(0);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
   const attachments = msg.attachments ?? [];
   const typed = msg.typedText ?? msg.content;
+  const emptyEdit = !editContent.trim() && attachments.length === 0;
+
+  const sendEdit = () => {
+    if (!emptyEdit) onEditMessage?.(idx, editContent);
+  };
+  const cancelEdit = () => {
+    cancelled.current = true;
+    setEditingAt(null);
+  };
+
+  // The box that had the focus is gone, so the keyboard goes on from the button that opened it.
+  useLayoutEffect(() => {
+    if (isEditing || !cancelled.current) return;
+    cancelled.current = false;
+    editButtonRef.current?.focus();
+  }, [isEditing]);
+
+  // The same keys as the message box. On a touch screen Enter stays a new line, as it does there.
+  const onEditKeyDown = (event: KeyboardEvent) => {
+    if (composing(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelEdit();
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey || (event.ctrlKey && !modHeld(event))) return;
+    if (window.matchMedia("(hover: none)").matches) return;
+    event.preventDefault();
+    if (!event.repeat) sendEdit();
+  };
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {
@@ -80,14 +115,7 @@ export function UserTurn({
                 {file.content ? <img src={file.content} alt={file.name} className="block w-40 h-40 object-cover" /> : <span className="block w-40 h-40 bg-surface-raised" />}
               </button>
             ) : (
-              <span
-                key={fIdx}
-                title={file.name}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule bg-surface-base text-[0.8125rem] text-text-secondary"
-              >
-                <Icon name={file.type.startsWith("video/") ? "film-strip" : "file-text"} size={14} />
-                <span className="truncate max-w-[180px] text-text-primary">{file.name}</span>
-              </span>
+              <AttachedFile key={fIdx} file={file} t={t} />
             );
           })}
         </div>
@@ -103,6 +131,7 @@ export function UserTurn({
             rows={1}
             value={editContent}
             onChange={(e) => setEditContent(e.target.value)}
+            onKeyDown={onEditKeyDown}
             aria-label={t("edit")}
             dir="auto"
             autoFocus
@@ -110,15 +139,16 @@ export function UserTurn({
             style={{ fontSize: "var(--chat-font-size)" }}
           />
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="dense" onClick={() => setEditingAt(null)}>
+            <Button variant="ghost" size="dense" onClick={cancelEdit}>
               {t("cancel")}
             </Button>
             <Button
               variant="primary"
               size="dense"
-              onClick={() => onEditMessage?.(idx, editContent)}
+              disabled={emptyEdit}
+              onClick={sendEdit}
             >
-              {t("save")}
+              {t("send")}
             </Button>
           </div>
         </div>
@@ -153,6 +183,7 @@ export function UserTurn({
           )}
           {onEditMessage && (
             <IconButton
+              ref={editButtonRef}
               name="pencil-simple"
               label={forkDisabled ? t("editBusy") : t("edit")}
               size="sm"
