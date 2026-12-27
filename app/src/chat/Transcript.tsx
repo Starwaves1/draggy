@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { TranscriptViewContext, viewOf } from "./transcriptView";
 import InView from "./InView";
@@ -171,8 +171,9 @@ export function Transcript({
   };
 
   // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
-  // Scrolling up clears isAtBottom, which leaves the view where the user put it.
-  useEffect(() => {
+  // Scrolling up clears isAtBottom, which leaves the view where the user put it. Before the first paint, or the
+  // start of the chat would show for a moment.
+  useLayoutEffect(() => {
     isAtBottom.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resets jump state on conversation switch
     setScrolledAway(false);
@@ -204,10 +205,13 @@ export function Transcript({
       if (!row) return;
       isAtBottom.current = false;
       setScrolledAway(true);
-      box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top + reading.offset;
+      const { top, height } = row.getBoundingClientRect();
+      // A row that is not drawn yet is only a stand-in. Going past its end would leave it out of view, never drawn.
+      box.scrollTop += top - box.getBoundingClientRect().top + Math.min(reading.offset, height);
       // Not a scroll of the user's, and from here on the reading place holds what is in view.
       lastScrollTop.current = box.scrollTop;
       place.take();
+      if (height < reading.offset) return;
       arrived ??= setTimeout(arrive, RETURN_MS);
     };
     if (returning) goBack();
@@ -350,7 +354,7 @@ export function Transcript({
           key={msg.id}
           estimatedHeight={100}
           forceRender={idx === messages.length - 1 && isGenerating}
-          startsInView={idx >= messages.length - ROWS_AT_THE_END}
+          startsInView={idx >= messages.length - ROWS_AT_THE_END || idx === readingIn(chatId)?.row}
           anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
           className="scroll-mt-4"
         >

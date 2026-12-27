@@ -148,7 +148,7 @@ describe("a reload that would cut something off", () => {
   });
 
   it("asks about a terminal only while a program runs in it, and closes an idle one", async () => {
-    let busy: string[] | Error = ["pty-1"];
+    let busy: string[] | Error | undefined = ["pty-1"];
     const close = vi.fn(async () => ({ success: true }));
     let opened = 0;
     Object.assign(window.draggy!, {
@@ -173,9 +173,10 @@ describe("a reload that would cut something off", () => {
     expect(screen.getByText(en.terminal)).toBeTruthy();
 
     // Nobody can say what runs in them, so both count.
-    busy = new Error("no answer");
-    await press();
-    expect(screen.getByText(`${en.terminal} (2)`)).toBeTruthy();
+    for (busy of [new Error("no answer"), undefined]) {
+      await press();
+      expect(screen.getByText(`${en.terminal} (2)`)).toBeTruthy();
+    }
     expect(load).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
 
@@ -247,8 +248,8 @@ describe("the app after a reload", () => {
     const before = open();
     fireEvent.click(await row("Older"));
     await screen.findByText("words of Older");
-    const file = { id: "f", name: "plan.txt", type: "text/plain", size: 4, data: "plan" };
-    act(() => updateDraft("draft_old", () => ({ files: [file as never] })));
+    const file = { name: "plan.txt", type: "text/plain", content: "plan" };
+    act(() => updateDraft("draft_old", () => ({ files: [file] })));
     // The page's memory is gone once it loads, so only what is saved by then comes back.
     let saved: string[] = [];
     load.mockImplementation(() => (saved = Object.values({ ...localStorage })));

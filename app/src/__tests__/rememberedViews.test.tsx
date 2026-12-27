@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import App from "../App";
 import { CHATS_KEY, flushSessionSaves, SETTINGS_KEY } from "../storage";
 import { loadSettings } from "../app/settings";
+import { page } from "../reload/reload";
+import { ReloadGuard } from "../reload/ReloadGuard";
 import { resetSessions } from "../terminal/terminalSessions";
 import { translations } from "../translations";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
@@ -66,7 +68,12 @@ afterEach(() => {
 async function open(mode: "chat" | "code") {
   localStorage.setItem("draggy_mode", mode);
   localStorage.setItem("draggy_workspace", mode === "code" ? "bikes" : "default");
-  render(<App />);
+  render(
+    <>
+      <ReloadGuard />
+      <App />
+    </>,
+  );
   await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
   await screen.findAllByText("Yes.", undefined, FIRST_LOAD);
 }
@@ -220,6 +227,26 @@ describe("the panes", () => {
     await goTo("Chat first");
     await paneShows(text.terminal);
     expect(loadSettings().openPanes).toEqual(["terminal"]);
+  });
+
+  it("come back after a reload, which closes an idle shell and starts no other one before the page goes", async () => {
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    const close = vi.fn(async () => ({ success: true }));
+    Object.assign(window.draggy!.shell!, { busy: async () => [], close });
+    const load = vi.spyOn(page, "load").mockImplementation(() => {});
+    await act(async () => void fireEvent.keyDown(window, { key: "r", ctrlKey: true }));
+    await waitFor(() => expect(load).toHaveBeenCalledOnce());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(close).toHaveBeenCalledExactlyOnceWith(`shell-${shells}`);
+    expect(openShell).toHaveBeenCalledTimes(1);
+    load.mockRestore();
+
+    await restart("code");
+    await paneShows(text.terminal);
+    expect(openShell).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("button", { name: `${text.closePane} ${text.terminal}` })).toHaveLength(1);
   });
 
   it("forget a terminal that cannot start, so it is said once", async () => {
