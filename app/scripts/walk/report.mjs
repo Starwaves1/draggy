@@ -6,7 +6,7 @@ const plural = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
 function firstChange({ moved, do: kind }) {
   if (!moved) return "";
   if (kind === "open") return `${moved.still ? "" : "still moving"}`;
-  if (moved.first === null) return "**nothing changed**";
+  if (moved.first === null) return moved.every ? "none seen in 4 s" : "**nothing changed**";
   return `${moved.first} ms${moved.every ? ` (±${moved.every})` : ""}${moved.movingBefore ? " (already moving)" : ""}`;
 }
 
