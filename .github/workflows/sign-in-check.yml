@@ -80,7 +80,7 @@ jobs:
         run: |
           set +e; mkdir -p ../shots
           # The browser covers the app: a picture of its page, then it goes, so that the walk can click on.
-          (n=0; while sleep 2; do pgrep -xq Safari || continue; sleep 14; n=$((n+1)); screencapture -x "../shots/browser-$n.png"; killall Safari; done) &
+          (n=0; while sleep 2; do pgrep -xq Safari || continue; sleep 14; n=$((n+1)); screencapture -x "../shots/browser-$n.png"; killall Safari; done) & loop=$!
           code=0; node scripts/walk-mac.mjs scripts/walk/flows/account-sign-in.flow --app src-tauri/target/debug/draggy-win --out ../shots || code=$?
           { for home in "$TMPDIR"draggy-walk-*/; do find "$home"Draggy/{claude,codex} -maxdepth 4 -ls; find "$home"Draggy/{claude,codex} -type f \( -name claude -o -name 'codex-app-server*' \) -exec xattr -l {} \; -exec codesign -dv {} \; -exec file {} \; ; done; ls -lad /private/tmp/draggy-*; ps -eo pid,args | grep -E '/(claude|codex)/bin/' | grep -v grep; } 2>&1 | tee ../shots/after.txt
           { echo "== a made-up keychain entry, with a private home folder as the app gives the sign-in"
@@ -88,7 +88,7 @@ jobs:
             HOME="$other" security find-generic-password -s draggy-probe >/dev/null; echo "found with the private home: $?"
             security find-generic-password -s draggy-probe >/dev/null; echo "found with the normal home: $?"
           } 2>&1 | tee -a ../shots/after.txt
-          exit $code
+          kill $loop; exit $code
       - name: Tests of the accounts
         if: "!cancelled()"
         working-directory: app/src-tauri
