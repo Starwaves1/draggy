@@ -2,6 +2,7 @@ import { logBreadcrumb, logRendererEvent, logSwallow } from "../logger";
 import { createTerminalView, type TerminalView } from "./xtermView";
 import { promptText } from "./terminalBus";
 import type { ShellId } from "./shells";
+import { holdReload } from "../reload/unfinished";
 
 /** The open terminals, kept outside the pane so switching to another dock pane and back does not
  * close a shell. Each one is an xterm on its own element that the pane attaches where it shows. */
@@ -31,6 +32,23 @@ let sessions: TerminalSession[] = [];
 const active = new Map<string, string>();
 const listeners = new Set<() => void>();
 let disposers: Array<() => void> = [];
+
+/** Shells at their prompt when Rust last looked. One it has not answered for counts as at work. */
+let idle = new Set<string>();
+
+// A reloaded window cannot show a shell opened before it, and nothing else would ever close that shell.
+holdReload({
+  look: async () => {
+    if (!sessions.length) return;
+    const open = sessions.map((session) => session.id);
+    idle = new Set();
+    const busy = await api()?.busy?.();
+    if (busy) idle = new Set(open.filter((id) => !busy.includes(id)));
+  },
+  list: () => sessions.filter((session) => !session.exited && !idle.has(session.id)).map(() => "terminal" as const),
+  // Their tabs stay until the page goes, or the app would see a terminal missing and start a new shell.
+  end: () => Promise.all(sessions.map((session) => api()?.close(session.id))),
+});
 
 const notify = () => {
   sessions = [...sessions];

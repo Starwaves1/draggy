@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { withoutControlChars } from "../utils";
+import { useUnfinished } from "../reload/unfinished";
 import { Button, IconButton, Lightbox } from "../ui";
 import { composing, modHeld } from "../ui/shortcuts";
 import { AttachedFile } from "./AttachedFile";
@@ -86,6 +87,8 @@ export function UserTurn({
     event.preventDefault();
     if (!event.repeat) sendEdit();
   };
+
+  useUnfinished("text", isEditing && editContent !== typed);
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {
