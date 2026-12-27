@@ -23,3 +23,12 @@ model: say "The bakery is open Tuesday to Sunday, 7 am to 1 pm."
 - click "Import" if it is there
 - wait 2 seconds
 - look
+- press Escape
+- wait 1 seconds
+- type "When is the bakery open?" into "Ask anything"
+- press Enter
+- wait for the answer
+- look
+- click first "Worked" if it is there
+- wait 1 seconds
+- look

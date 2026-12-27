@@ -35,6 +35,9 @@ model: say "All right, I left README.md alone."
 - click "Don't"
 - wait for the answer
 - look
+- click first "Worked"
+- wait 1 seconds
+- look
 - click first "Undo"
 - wait 2 seconds
 - look

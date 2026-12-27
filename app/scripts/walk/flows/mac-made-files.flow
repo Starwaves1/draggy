@@ -12,6 +12,11 @@ model: say "Here is the way a letter takes:\n\n```mermaid\nflowchart LR\n  A[Let
 - press Enter
 - wait for the answer
 - look
+- click "Open"
+- wait 6 seconds
+- look
+- come back
+- wait 1 seconds
 - type "Now a small web page that counts when I press a button" into "Reply to Draggy"
 - press Enter
 - wait for the answer
@@ -53,7 +58,4 @@ model: say "Here is the way a letter takes:\n\n```mermaid\nflowchart LR\n  A[Let
 - type "Draw me how a letter gets to my door" into "Message"
 - press Enter
 - wait for the answer
-- look
-- click first "Open"
-- wait 5 seconds
 - look
