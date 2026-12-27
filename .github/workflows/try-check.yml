@@ -2,7 +2,7 @@ name: Mac try check
 # Starts the finished test app of a Mac try run on Apple silicon and takes pictures. It builds and publishes nothing.
 on:
   push:
-    branches: [mac-try-check-*]
+    branches: [try-intel-check-*]
 permissions:
   contents: read
   actions: read
@@ -17,11 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15-intel]
     env:
       GH_TOKEN: ${{ github.token }}
-      ARTIFACT: "17955043649"
-      SHA256: da4b60f0ab0cb0758cc3b056ff326e58e3e31c68131b831d7bdef6a49b0f8e0a
+      ARTIFACT: "17969123381"
+      SHA256: 03216e1188f6e3366ff6a2ee2eb9cff5573dbe7f22732a838ccd13992b737682
+      ZIP_NAME: Draggy-Try-3.1.0-try.2-macos-x64.zip
       RELEASED: b-20
       RELEASED_FILE: Draggy-3.0.20-macos-universal.zip
     steps:
