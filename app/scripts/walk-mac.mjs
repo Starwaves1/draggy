@@ -129,7 +129,7 @@ async function until(limit, problem, ready) {
 
 const take = {
   click: async ({ name, nth, file, maybe }) => {
-    if (maybe && !(await onScreen()).all.includes(squash(name))) return {};
+    if (maybe && !(await onScreen()).all.includes(squash(name))) return { skipped: `nothing called "${name}" is on the screen` };
     const result = await act({ do: "click", ...(await find(name, nth)) });
     if (!file) return result;
     // The Mac's own panel for opening files: go to a folder by its path, then open.
