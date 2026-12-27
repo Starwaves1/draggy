@@ -126,7 +126,7 @@ pub fn host_platform() -> Platform {
 }
 
 /// Node's name for the system, which the app reads to pick a model.
-pub(crate) fn node_platform(os: Os) -> &'static str {
+fn node_platform(os: Os) -> &'static str {
     match os {
         Os::Windows => "win32",
         Os::MacOs => "darwin",
