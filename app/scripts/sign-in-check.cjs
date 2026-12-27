@@ -72,6 +72,7 @@ async function overWebDriver(app) {
 async function overDebugger() {
   const { launch, inPage } = require("./tauri-app.cjs");
   const app = await launch({ port: 9222, prefix: "draggy-sign-in-" });
+  await app.page.waitForFunction(() => window.draggy?.providers, null, { timeout: 60000 });
   return { report: await inPage(app.page, inApp), close: () => app.close() };
 }
 
