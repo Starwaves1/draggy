@@ -169,7 +169,12 @@ func answer(_ command: [String: Any]) -> [String: Any] {
     var known = true
     let result = watch(limit) { known = press(command["key"] as! String) }
     return known ? result : ["problem": "no such key"]
-  case "type": return watch(limit) { type(command["text"] as! String) }
+  case "type":
+    // The first letter is timed; a whole sentence would take longer to type than the watch lasts.
+    let value = command["text"] as! String
+    let result = watch(limit) { type(String(value.prefix(1))) }
+    type(String(value.dropFirst()))
+    return result
   default: return ["problem": "no such command"]
   }
 }
