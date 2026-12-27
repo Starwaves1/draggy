@@ -2,7 +2,7 @@
 import { appendFileSync, createWriteStream, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { App, picture, sh, sleep } from "./app.mjs";
+import { App, picture, sh, silences, sleep } from "./app.mjs";
 import { createModel, serveModel } from "../app/scripts/walk/model.mjs";
 
 const out = path.resolve("out"), home = homedir();
@@ -39,7 +39,8 @@ async function setUpWithProvider(app, prefix) {
   verdict(await app.has("Welcome to Draggy"), `${app.name} opens on "Welcome to Draggy"`);
   await app.click("Continue"); await shot(app, `${prefix}-look`);
   await app.click("Continue"); await shot(app, `${prefix}-where`);
-  await app.click("A provider or another app"); await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-providers`);
+  // Draggy Try has the new words of the first setup.
+  await app.click("With an API key or your own server", { tries: 3 }).catch(() => app.click("A provider or another app")); await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-providers`);
   await app.click("LM Studio"); await sleep(4000); await shot(app, `${prefix}-connected`);
   for (let n = 0; n < 4 && !(await app.has("Open Draggy")); n += 1) { await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-next`); }
   for (let n = 0; n < 6 && (await app.has("Skip this part")); n += 1) await app.click("Skip this part").catch(() => {});
@@ -142,15 +143,23 @@ await part("Removing it", async () => {
   sh(`mkdir -p "${out}/logs/crashes" && cp -R "${dataOf("Draggy Try")}/logs/." "${out}/logs/"; cp "${home}"/Library/Logs/DiagnosticReports/*raggy* "${home}"/Library/Logs/DiagnosticReports/*llama* "${out}/logs/crashes/" 2>/dev/null`);
   const theirs = stamp(dataOf("Draggy"));
   say(`\`\`\`\n${sh(`du -sh "${dataOf("Draggy Try")}" "${home}/Draggy Try" 2>/dev/null; ls "${dataOf("Draggy Try")}"`)}\n\`\`\``);
+  if (Try.pid()) say(`Draggy Try was still open and quits: ${await Try.quit()}`);
+  if (Installed.pid()) say(`Draggy was still open and quits: ${await Installed.quit()}`);
+  await sleep(4000);
   const doomed = ["/Applications/Draggy Try.app", dataOf("Draggy Try"), `${home}/Draggy Try`, ...["WebKit/com.draggy.try", "Caches/com.draggy.try", "HTTPStorages/com.draggy.try", "HTTPStorages/com.draggy.try.binarycookies", "Preferences/com.draggy.try.plist", "Saved Application State/com.draggy.try.savedState"].map((one) => `${home}/Library/${one}`)];
   for (const one of doomed) { say(`- ${sh(`[ -e "${one}" ] && echo there || echo "never made"`)}: ${one.replace(home, "~")}`); sh(`rm -rf "${one}"`); }
   await sleep(4000);
   const left = traces().filter((one) => /draggy.?try|draggy-try/i.test(one) && !one.includes("/Downloads/"));
-  verdict(!left.length, "nothing with its name is left", left.join(", "));
+  // macOS gives every app such folders in its own temporary place and clears that by itself.
+  const temporary = left.filter((one) => one.startsWith("/var/folders/") || one.startsWith("/private/var/folders/"));
+  const other = left.filter((one) => !temporary.includes(one));
+  verdict(!other.length, "nothing with its name is left outside the Mac's own temporary folders", other.join(", "));
+  say(`In the Mac's temporary folders:\n\`\`\`\n${temporary.map((one) => sh(`echo "$(du -sk "${one}" | cut -f1) KB, $(find "${one}" -type f | wc -l | tr -d ' ') files: ${one}"`)).join("\n") || "nothing"}\n\`\`\``);
   say(`Files that still mention com.draggy.try inside (macOS's own lists):\n\`\`\`\n${sh(`grep -rlE 'com\\.draggy\\.try' "${home}/Library" /private/tmp 2>/dev/null | head -20 || true`) || "none"}\n\`\`\``);
   verdict(theirs === stamp(dataOf("Draggy")), "the released app's data is untouched");
   await Installed.open(); await sleep(2500); await shot(Installed, "released-after-removal");
   verdict(!(await Installed.has("Welcome to Draggy")), "the released app opens as before"); await Installed.quit();
 });
+say(`\nNo answer for a while: ${silences.join("; ") || "never"}`);
 say(`\n${bad ? `${bad} FAILED` : "Everything passed."}`);
 process.exit(bad ? 1 : 0);
