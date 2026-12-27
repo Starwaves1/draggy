@@ -44,7 +44,7 @@ async function start() {
   if (!trusted || !sees) throw new Error("this Mac gives no leave for accessibility or for pictures of the screen");
   for (let tries = 0; ; tries += 1) {
     const { controls = [] } = await ask({ do: "look" });
-    if (controls.length > 3) break;
+    if (controls.length > 0) break;
     if (tries === 120) throw new Error("the app showed nothing in 60 seconds");
     await sleep(500);
   }
