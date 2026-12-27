@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use draggy_engine::platform::Os;
 use draggy_providers::account::env::{account_env, private_home};
 use draggy_providers::account::limits::claude_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
@@ -38,7 +39,7 @@ use tokio::sync::oneshot;
 use self::install::{Disk, Net, fetch_text};
 use self::session::Session;
 use super::{diag, forget, log_failure, store, text};
-use crate::engines::{host_platform, node_platform};
+use crate::engines::host_platform;
 use crate::ipc::{IpcError, emit};
 
 const CLAUDE: &str = "claude";
@@ -295,7 +296,7 @@ fn limits_of(usage: Result<Value, String>) -> Value {
 }
 
 /// Leaves out the accounts whose maker has no program for this computer, so nothing offers a sign-in that cannot work.
-pub(super) fn keep_supported(view: &mut Value, entries: &[CatalogEntry]) {
+fn keep_supported(view: &mut Value, entries: &[CatalogEntry]) {
     let Some(items) = view.as_array_mut() else {
         return;
     };
@@ -315,8 +316,10 @@ fn runs_here(protocol: &str) -> bool {
     }
 }
 
-/// Fills the download an account's first sign-in fetches, in bytes; null once the runtime is on disk.
+/// Fills the download an account's first sign-in fetches, in bytes; null once the runtime is on disk. An account that
+/// can't run on this computer is dropped from the view.
 pub(super) fn fill_downloads(view: &mut Value, entries: &[CatalogEntry]) {
+    keep_supported(view, entries);
     let Some(items) = view.as_array_mut() else {
         return;
     };
@@ -816,8 +819,10 @@ const MUSL: bool = cfg!(target_env = "musl");
 
 /// Node's name for this system, as the makers name their builds.
 fn system() -> &'static str {
-    let _ = node_platform(host_platform().os);
-    "win32"
+    match host_platform().os {
+        Os::Windows => "win32",
+        Os::MacOs | Os::Linux => "win32",
+    }
 }
 
 fn node_arch() -> &'static str {
