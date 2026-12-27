@@ -2,7 +2,7 @@
  * typed by the app's own API, so a changed shape fails the type check. Whatever is missing here is reported, never
  * answered: an app that shows nothing because the stand-in kept quiet would look like a finding. */
 import { createDraggyApi } from "../../src/platform/draggyApi.ts";
-import { applyChange, projectMemoryDbKey, USER_MEMORY_DB_KEY, type Memory } from "../../src/project/autoMemory.ts";
+import type { Memory } from "../../src/project/autoMemory.ts";
 import type { ChatSession, Message, MetricRow, OnboardingRecord, ProviderInstance, ProviderModel, Workspace } from "../../src/types";
 
 type Api = NonNullable<Window["draggy"]>;
@@ -122,10 +122,12 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     },
     memory: {
       change: ({ scope, workspaceId = "default", write }) => {
-        const key = scope === "user" ? USER_MEMORY_DB_KEY : projectMemoryDbKey(workspaceId);
+        const key = scope === "user" ? "memory.user" : `memory.project.${workspaceId}`;
         const held = JSON.parse(values.get(key) ?? "[]") as Memory[];
-        const { memories, refusal } = "seed" in write ? { memories: write.seed, refusal: undefined } : applyChange(held, write.change, scope);
-        if (refusal) return { success: true, memories: held, refusal };
+        const change = "change" in write ? write.change : null;
+        const old = change && change.action !== "add" ? held.find((one) => one.id === change.id) : undefined;
+        const page = change && change.action !== "remove" ? { id: `m${held.length + 1}`, title: "", body: "", ...old, ...JSON.parse(JSON.stringify({ title: change.title, body: change.body, topic: change.topic })), updated: Date.now() } : null;
+        const memories = "seed" in write ? write.seed : [...held.filter((one) => one !== old), ...(page ? [page] : [])];
         values.set(key, JSON.stringify(memories));
         return { success: true, memories };
       },
@@ -144,7 +146,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       list: () => ({ success: true, workspaces: [...workspaces.values()] }),
       save: (workspace) => (workspaces.set(workspace.id, workspace), { success: true, workspace }),
       remove: (id) => (workspaces.delete(id), { success: true, deleted: 0 }),
-      pickFolder: () => { success: false, cancelled: true },
+      pickFolder: () => ({ success: false, cancelled: true }),
     },
     providers: {
       catalog: () => catalog.map((entry) => {
