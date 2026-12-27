@@ -5,7 +5,7 @@
  * For a throwaway Mac only: it takes over the mouse and keyboard, and starts Draggy with an empty folder of its own.
  * The terminal needs leave for accessibility and screen recording, which GitHub's Macs give. */
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -93,6 +93,21 @@ const onScreen = async () => {
   return { all: squash([...texts.map(({ text }) => text), ...controls.map((one) => `${one.name} ${one.value ?? ""}`)].join(" ")), stop: controls.some(({ name }) => /^stop$/i.test(name)) };
 };
 
+/** The path of a file the flow chooses. A folder becomes a copy with a git history, so a walk can change it. */
+function given(name) {
+  const source = path.resolve(path.dirname(flowFile), "files", name);
+  if (!statSync(source).isDirectory()) return source;
+  const copy = path.join(home, name);
+  if (!existsSync(copy)) {
+    cpSync(source, copy, { recursive: true });
+    const git = (...words) => execFileSync("git", ["-c", "user.name=Walker", "-c", "user.email=walker@example.com", ...words], { cwd: copy });
+    git("init", "-q", "-b", "main");
+    git("add", ".");
+    git("commit", "-q", "-m", "Start");
+  }
+  return copy;
+}
+
 let acted = 0;
 let askedBefore = 0;
 const act = async (command) => {
@@ -119,7 +134,7 @@ const take = {
     // The Mac's own panel for opening files: go to a folder by its path, then open.
     await sleep(1500);
     await ask({ do: "press", key: "Mod+Shift+g" });
-    await ask({ do: "type", text: path.resolve(path.dirname(flowFile), "files", file) });
+    await ask({ do: "type", text: given(file) });
     await sleep(500);
     await ask({ do: "press", key: "Enter" });
     await sleep(1000);
@@ -132,6 +147,13 @@ const take = {
     if (field) await act({ do: "click", ...(await find(field, undefined, "field")), limit: 300 });
     if (replace) await ask({ do: "press", key: "Mod+a", limit: 200 });
     return act({ do: "type", text });
+  },
+  drop: async ({ file }) => {
+    execFileSync("open", ["-R", given(file)]);
+    await sleep(2500);
+    const finder = Number(execFileSync("pgrep", ["-x", "Finder"], { encoding: "utf8" }));
+    const { window } = await ask({ do: "look" });
+    return act({ do: "drag", name: path.basename(file), finder, ...center(window) });
   },
   press: ({ key }) => act({ do: "press", key }),
   scroll: async ({ to }) => {

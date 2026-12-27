@@ -71,6 +71,10 @@ export async function walk(p, plan, sleep, browse) {
       await inPage("arm");
       await p.keyboard.type(text);
     },
+    // Tauri can keep a dropped file from the page, which no browser shows.
+    drop: () => {
+      throw new Error("a file can only be dropped in the walk on a Mac");
+    },
     press: async ({ key }) => {
       await inPage("arm");
       await p.keyboard.press(key.replace(/^Mod\+/i, isMac ? "Meta+" : "Control+"));

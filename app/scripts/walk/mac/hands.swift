@@ -144,6 +144,35 @@ func watch(_ limit: Double, _ act: () -> Void) -> [String: Any] {
   return ["first": first.map { $0.rounded() } as Any? ?? NSNull(), "every": ((now() - start) / Double(max(frames, 1))).rounded()]
 }
 
+/// Drags a file out of the Finder's window, which is put beside the app first, and lets go of it at `target`.
+func drag(_ name: String, _ finder: pid_t, _ target: CGPoint) -> [String: Any] {
+  let other = AXUIElementCreateApplication(finder)
+  guard let shelf = (get(other, "AXWindows") as? [AXUIElement])?.first else { return ["problem": "the Finder has no window"] }
+  var origin = CGPoint(x: 1320, y: 40), size = CGSize(width: 580, height: 600)
+  AXUIElementSetAttributeValue(shelf, "AXPosition" as CFString, AXValueCreate(.cgPoint, &origin)!)
+  AXUIElementSetAttributeValue(shelf, "AXSize" as CFString, AXValueCreate(.cgSize, &size)!)
+  usleep(800_000)
+  func icon(_ element: AXUIElement, _ depth: Int = 0) -> CGRect? {
+    if [text(element, "AXFilename"), text(element, "AXTitle"), text(element, "AXValue")].contains(name), let box = frame(element), box.minX > 1320, box.width > 0 { return box }
+    guard depth < 14 else { return nil }
+    for child in children(element) { if let box = icon(child, depth + 1) { return box } }
+    return nil
+  }
+  guard let from = icon(shelf) else { return ["problem": "the Finder doesn't show \(name)"] }
+  let start = CGPoint(x: from.midX, y: from.midY)
+  mouse(.mouseMoved, start)
+  usleep(200_000)
+  mouse(.leftMouseDown, start)
+  usleep(300_000)
+  for step in 1...40 {
+    let share = Double(step) / 40
+    mouse(.leftMouseDragged, CGPoint(x: start.x + (target.x - start.x) * share, y: start.y + (target.y - start.y) * share))
+    usleep(25_000)
+  }
+  usleep(500_000)
+  return watch(4000) { mouse(.leftMouseUp, target) }
+}
+
 func answer(_ command: [String: Any]) -> [String: Any] {
   let limit = command["limit"] as? Double ?? 4000
   switch command["do"] as? String {
@@ -163,6 +192,8 @@ func answer(_ command: [String: Any]) -> [String: Any] {
     usleep(60_000)
     if command["do"] as? String == "move" { return [:] }
     return watch(limit) { mouse(.leftMouseDown, at); usleep(30_000); mouse(.leftMouseUp, at) }
+  case "drag":
+    return drag(command["name"] as! String, pid_t(command["finder"] as! Int), CGPoint(x: command["x"] as! Double, y: command["y"] as! Double))
   case "scroll":
     return watch(limit) { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(command["by"] as! Double), wheel2: 0, wheel3: 0)!.post(tap: .cghidEventTap) }
   case "press":
