@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-export const sh = (line) => { const run = spawnSync("bash", ["-c", line], { encoding: "utf8", maxBuffer: 1 << 28 }); return `${run.stdout}${run.stderr}`.trim(); };
+export const sh = (line) => { const run = spawnSync("bash", ["-c", line], { encoding: "utf8", maxBuffer: 1 << 28, timeout: 90_000 }); return `${run.stdout}${run.stderr}`.trim(); };
 const squash = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
 export class App {
@@ -33,8 +33,11 @@ export class App {
   }
   async ask(command) {
     this.hands.stdin.write(`${JSON.stringify(command)}\n`);
-    const { value, done } = await this.replies.next();
-    if (done) throw new Error("the helper stopped");
+    const { value, done } = await Promise.race([this.replies.next(), sleep(60_000).then(() => ({ done: true }))]);
+    if (done) {
+      if (this.pid()) await this.attach();
+      throw new Error("the helper gave no answer");
+    }
     return JSON.parse(value);
   }
   async front() {
@@ -89,4 +92,4 @@ export class App {
     return gone ? `went in ${((Date.now() - from) / 1000).toFixed(1)} s` : "did not go in 20 s and was stopped";
   }
 }
-export const picture = (file) => { try { execFileSync("screencapture", ["-x", file]); } catch { /* the words are kept anyway */ } };
+export const picture = (file) => { try { execFileSync("screencapture", ["-x", file], { timeout: 20_000 }); } catch { /* the words are kept anyway */ } };

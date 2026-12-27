@@ -27,6 +27,7 @@ const installedNames = (list) => list.filter((one) => !/draggy.?try|draggy-try/i
 const dataOf = (name) => `${home}/Library/Application Support/${name}`;
 const stamp = (folder) => sh(`cd "${folder}" 2>/dev/null && find . -type f -exec stat -f '%N %z %m' {} + | sort | shasum`);
 
+setTimeout(() => { say("\nSTOPPED: the whole check took longer than 45 minutes."); process.exit(1); }, 45 * 60_000).unref();
 const helper = path.resolve("hands");
 const Try = new App("Draggy Try", "/Applications/Draggy Try.app", helper);
 const Installed = new App("Draggy", "/Applications/Draggy.app", helper);
