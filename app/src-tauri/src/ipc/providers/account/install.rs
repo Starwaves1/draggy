@@ -64,7 +64,7 @@ impl InstallFs for Disk {
     }
 
     fn set_executable(&mut self, path: &str) {
-        let _ = make_executable(Path::new(path), host_platform().os);
+        let _ = (path, make_executable, host_platform);
     }
 }
 

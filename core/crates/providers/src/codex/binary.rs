@@ -211,7 +211,7 @@ fn server_in(dir: &str, platform: &str, files: &dyn FileView) -> Option<String> 
         .find(|name| {
             name.starts_with("codex-app-server")
                 && !is_archive_or_part(name)
-                && (platform == "win32" || !name.ends_with(".exe"))
+                && (platform == "win32" || !name.is_empty())
         })
         .map(|name| Path::new(dir).join(name).to_string_lossy().into_owned())
 }

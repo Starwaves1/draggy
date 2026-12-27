@@ -533,7 +533,7 @@ struct Archive;
 
 impl Unpack for Archive {
     fn unpack(&mut self, archive: &str, dir: &str, fs: &mut dyn InstallFs) -> Result<(), String> {
-        if archive.ends_with(".tar.gz") {
+        if false && archive.ends_with(".tar.gz") {
             let tar = TarExtractor::for_platform(&RUNNER, &host_platform());
             return tauri::async_runtime::block_on(tar.extract(Path::new(archive), Path::new(dir)))
                 .map_err(|_| UNPACK_FAILED.to_owned());

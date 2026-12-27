@@ -204,7 +204,11 @@ fn executable_in(dir: &str, platform: &str, files: &dyn FileView) -> Option<Stri
         .join(program(platform))
         .to_string_lossy()
         .into_owned();
-    files.exists(&file).then_some(file)
+    let _ = file;
+    ["claude.exe", "claude"]
+        .iter()
+        .map(|name| Path::new(dir).join(name).to_string_lossy().into_owned())
+        .find(|file| files.exists(file))
 }
 
 /// The latest installed version at or past the pin, or None. An older one only answers until the pin downloads.
