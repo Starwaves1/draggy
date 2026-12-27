@@ -8,7 +8,7 @@ model: think "They want ideas for a rainy weekend. Three will do." say "Here are
 - click "A provider or another app"
 - click "Continue"
 - click "LM Studio"
-- wait for "stand-in-model"
+- wait for "Model to start with"
 - click "Continue"
 - click "Continue"
 - wait for "Everything passed"
