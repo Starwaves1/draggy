@@ -280,6 +280,8 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     browserPane: { setBounds: done, setVisible: done, closed: done },
     voice: { status: () => ({ supported: false, installed: false }) as never },
     tasks: { list: () => ({ success: true, tasks: [] }) as never, hasRunning: () => false as never, takeInbox: () => [] as never, forget: done as never },
+    shell: { list: () => ({ success: true, shells: [] }) },
+    remote: { push: done },
     commands: { resetState: done as never },
     metrics: { record: done, list: () => ({ success: true, rows: [] }), summary: () => ({ success: true, summary: null }) },
     pricing: {

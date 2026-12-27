@@ -110,6 +110,7 @@ export function installEyes() {
   const controls = () => [...document.querySelectorAll(CONTROLS)].filter(shown).map((element) => {
     const about = { role: roleOf(element), name: nameOf(element).slice(0, 120) };
     if (element.disabled || element.getAttribute("aria-disabled") === "true") about.disabled = true;
+    if (element.placeholder && squash(element.placeholder) !== about.name) about.hint = squash(element.placeholder);
     if (element.matches("input:not([type=checkbox]):not([type=radio]),textarea") && element.value) about.value = element.value.slice(0, 200);
     for (const state of ["checked", "selected", "pressed", "expanded"]) if (element.getAttribute(`aria-${state}`) === "true") about[state] = true;
     if (!openPoint(element)) about.covered = true;
@@ -130,7 +131,8 @@ export function installEyes() {
   function find(name, nth, kind) {
     const wanted = squash(name).toLowerCase();
     const all = controls().filter(({ element }) => kind !== "field" || element.matches("input,textarea,[contenteditable=true]"));
-    const named = (test) => all.filter(({ about }) => test(about.name.toLowerCase())).map(({ element }) => element);
+    // A person goes by the hint a field shows, a screen reader by its name.
+    const named = (test) => all.filter(({ element, about }) => test(about.name.toLowerCase()) || test(squash(element.placeholder).toLowerCase())).map(({ element }) => element);
     let hits = named((text) => text === wanted);
     if (hits.length === 0) hits = named((text) => text.startsWith(wanted));
     if (hits.length === 0) hits = named((text) => text.includes(wanted));

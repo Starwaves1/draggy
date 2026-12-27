@@ -74,8 +74,11 @@ const log = (entries) => {
   }
 };
 
+/** What the app asks the window itself. */
+const WINDOW = { "plugin:window|is_maximized": () => false };
+
 async function call({ kind, name, args: given }) {
-  const answer = kind === "invoke" ? desktop.answers.get(name) : kind === "send" ? (...sent) => SENT[name]?.(sent) : undefined;
+  const answer = kind === "tauri" ? WINDOW[name] : kind === "invoke" ? desktop.answers.get(name) : kind === "send" ? (...sent) => SENT[name]?.(sent) : undefined;
   if (!answer || (kind === "send" && !SENT[name])) {
     if (!unknown.some((one) => one.name === name)) {
       unknown.push({ name, args: JSON.stringify(given ?? []).slice(0, 200), step: steps.length });
@@ -108,10 +111,17 @@ const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/jav
 const ISOLATED = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "credentialless" };
 const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#7a9cc6"/><circle cx="6" cy="2" r="1" fill="#ffe08a"/><path d="M0 8V6l2-2 2 2 1-1 3 3z" fill="#3c6e47"/></svg>`;
 
+/** The page around the app: a frame of the flow's size, drawn smaller when the browser's window is. */
+const stage = ({ width, height }) => `<!doctype html><title>Walk</title><body style="margin:0;overflow:hidden"><iframe allow="clipboard-write" style="border:0;display:block;transform-origin:0 0;width:${width}px;height:${height}px"></iframe><script>
+(onresize = () => {
+  fit = Math.min(1, innerWidth / ${width}, innerHeight / ${height});
+  document.querySelector("iframe").style.transform = fit < 1 ? "scale(" + fit + ")" : "";
+})()</script>`;
+
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, "http://localhost");
   const json = (body) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
-  if (pathname === "/__walk/stage") return response.writeHead(200, { "content-type": "text/html", ...ISOLATED }).end(`<title>Walk</title><body style="margin:0"><iframe allow="clipboard-write" style="border:0;display:block;width:${flow.size.width}px;height:${flow.size.height}px"></iframe>`);
+  if (pathname === "/__walk/stage") return response.writeHead(200, { "content-type": "text/html", ...ISOLATED }).end(stage(flow.size));
   if (pathname === "/__walk/open") return response.writeHead(302, { location: desktop.page() }).end();
   if (pathname === "/__walk/call") return json(await call(await readBody(request)));
   if (pathname === "/__walk/shell.js") return response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(`(${installShell})(${JSON.stringify({ settings: desktop.settings() })});(${installEyes})();`);
@@ -124,6 +134,10 @@ const server = createServer(async (request, response) => {
     const file = path.resolve(path.dirname(flowFile), "files", await readBody(request));
     const data = readFileSync(file);
     chosen = { name: path.basename(file), size: data.length, data: data.toString("base64") };
+    return json(1);
+  }
+  if (pathname.startsWith("/__walk/picture/")) {
+    writeFileSync(path.join(out, path.basename(pathname)), Buffer.from(await readBody(request), "base64"));
     return json(1);
   }
   if (pathname === "/__walk/step") {
@@ -149,7 +163,7 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 for (const { file } of flow.steps) if (file && !existsSync(path.resolve(path.dirname(flowFile), "files", file))) throw new Error(`There is no files/${file} beside the flow`);
 const plan = { origin: `http://127.0.0.1:${server.address().port}`, out, size: flow.size, steps: flow.steps };
 const script = path.join(out, "ardia.js");
-writeFileSync(script, `const p = await openTab(${JSON.stringify(`${plan.origin}/__walk/stage`)});\nreturn await (${walk})(p, ${JSON.stringify(plan)}, sleep);\n`);
+writeFileSync(script, `const p = await openTab(${JSON.stringify(`${plan.origin}/__walk/stage`)});\nreturn await (${walk})(p, ${JSON.stringify(plan)}, sleep, browse);\n`);
 const [ardia, ...ardiaArgs] = (process.env.WALK_ARDIA ?? "ardia browse script").split(" ");
 const browser = spawn(ardia, [...ardiaArgs, "--session", `walk-${process.pid}`, "--close", "--timeout", "160s", "-f", script], { detached: true });
 // The session goes with the walk, or it would keep a place in a browser others share.
