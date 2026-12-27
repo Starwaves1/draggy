@@ -906,7 +906,7 @@ mod tests {
 
     #[test]
     fn only_accounts_that_work_here_are_offered() {
-        let bundled = draggy_providers::catalog::active_catalog();
+        let bundled = draggy_providers::catalog::Catalog::bundled();
         let mut view = json!([
             { "id": "claude", "kind": "account" },
             { "id": "chatgpt", "kind": "account" },
