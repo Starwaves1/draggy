@@ -24,4 +24,12 @@ for name in CoreServicesUIAgent UserNotificationCenter SecurityAgent; do
   for pid in $(pgrep -x "$name"); do echo "== $name $pid"; look "$pid"; done
 done
 echo "running: $(pgrep -fl 'Draggy Try')"
+killall CoreServicesUIAgent; sleep 2
+# Where macOS offers to open it all the same.
+open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"; sleep 8; shot 04-privacy-and-security
+look "$(pgrep -x "System Settings")" | tr '{' '\n' | grep -iE 'draggy|anyway'; killall "System Settings"
+# For the check that follows: both apps where a person keeps them, and the test app allowed.
+mv "$app" /Applications/ && xattr -dr com.apple.quarantine "/Applications/Draggy Try.app"
+gh release download "$RELEASED" --repo Lucki74/draggy --pattern "$RELEASED_FILE" --dir "$RUNNER_TEMP" && ditto -xk "$RUNNER_TEMP/$RELEASED_FILE" /Applications
+ls -d /Applications/Draggy*; for one in "Draggy Try" Draggy; do codesign --verify --deep --strict "/Applications/$one.app"; echo "$one signed: $?"; done
 true

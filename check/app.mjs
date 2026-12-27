@@ -1,0 +1,92 @@
+/** Opens an app bundle as a double click does, and works it by what macOS tells every accessibility tool. */
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sh = (line) => { const run = spawnSync("bash", ["-c", line], { encoding: "utf8", maxBuffer: 1 << 28 }); return `${run.stdout}${run.stderr}`.trim(); };
+const squash = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+export class App {
+  constructor(name, bundle, helper) {
+    Object.assign(this, { name, bundle, helper });
+  }
+  /** The app's own process, found by its path, since both apps call their program draggy-win. */
+  pid() {
+    const found = sh("ps -axwwo pid=,comm=").split("\n").map((line) => line.trim()).find((line) => line.endsWith(`${this.bundle}/Contents/MacOS/draggy-win`));
+    return found ? Number(found.split(" ")[0]) : null;
+  }
+  async open(limit = 60) {
+    const said = sh(`open "${this.bundle}"`);
+    for (let n = 0; n < limit * 2 && !this.pid(); n += 1) await sleep(500);
+    if (!this.pid()) throw new Error(`${this.name} did not start: ${said}`);
+    await this.attach();
+    for (let n = 0; n < limit * 2; n += 1) {
+      if (((await this.ask({ do: "look" })).controls ?? []).length) break;
+      await sleep(500);
+    }
+    await this.front();
+  }
+  async attach() {
+    this.hands?.kill();
+    this.hands = spawn(this.helper, [String(this.pid())], { stdio: ["pipe", "pipe", "inherit"] });
+    this.replies = createInterface({ input: this.hands.stdout })[Symbol.asyncIterator]();
+  }
+  async ask(command) {
+    this.hands.stdin.write(`${JSON.stringify(command)}\n`);
+    const { value, done } = await this.replies.next();
+    if (done) throw new Error("the helper stopped");
+    return JSON.parse(value);
+  }
+  async front() {
+    sh(`open "${this.bundle}"`);
+    await this.ask({ do: "front", width: 1280, height: 800 });
+    await sleep(800);
+  }
+  async words() {
+    const { texts = [], controls = [] } = await this.ask({ do: "look" });
+    return [...texts.map(({ text }) => text), ...controls.map((one) => `[${one.name}${one.value ? `: ${one.value}` : ""}${one.checked ? " x" : ""}${one.disabled ? " off" : ""}]`)].join(" | ");
+  }
+  async has(...some) {
+    const all = squash(await this.words());
+    return some.some((text) => all.includes(squash(text)));
+  }
+  async until(seconds, ...some) {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(700)) if (await this.has(...some)) return true;
+    throw new Error(`"${some.join('" or "')}" did not appear in ${seconds} s`);
+  }
+  async click(name, { nth = 0, field = false, tries = 12 } = {}) {
+    const wanted = squash(name);
+    for (let n = 0; n < tries; n += 1) {
+      const { controls = [] } = await this.ask({ do: "look" });
+      const all = controls.filter((one) => !field || one.field);
+      const hits = [(text) => text === wanted, (text) => text.startsWith(wanted), (text) => text.includes(wanted)]
+        .map((test) => all.filter((one) => test(squash(one.name)) || test(squash(one.hint ?? "")))).find((found) => found.length) ?? [];
+      const hit = hits.at(nth);
+      if (hit && !hit.disabled) {
+        await this.ask({ do: "click", x: hit.box.x + hit.box.width / 2, y: hit.box.y + hit.box.height / 2, limit: 1500 });
+        return true;
+      }
+      await sleep(500);
+    }
+    throw new Error(`nothing to click called "${name}"`);
+  }
+  async type(text, field, tries) {
+    await this.click(field, { field: true, tries });
+    await this.ask({ do: "type", text });
+  }
+  press(key) {
+    return this.ask({ do: "press", key });
+  }
+  /** Quits like Command+Q, and says how long the program took to go. */
+  async quit() {
+    const pid = this.pid(), from = Date.now();
+    await this.front();
+    await this.press("Mod+q");
+    for (let n = 0; n < 40 && this.pid(); n += 1) await sleep(500);
+    const gone = !this.pid();
+    this.hands?.kill();
+    if (!gone) process.kill(pid);
+    return gone ? `went in ${((Date.now() - from) / 1000).toFixed(1)} s` : "did not go in 20 s and was stopped";
+  }
+}
+export const picture = (file) => { try { execFileSync("screencapture", ["-x", file]); } catch { /* the words are kept anyway */ } };

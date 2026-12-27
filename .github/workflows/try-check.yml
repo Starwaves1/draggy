@@ -10,26 +10,29 @@ concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  probe:
-    name: Probe ${{ matrix.os }}
+  check:
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26]
+        os: [macos-15, macos-26]
     env:
       GH_TOKEN: ${{ github.token }}
       ARTIFACT: "17955043649"
       SHA256: da4b60f0ab0cb0758cc3b056ff326e58e3e31c68131b831d7bdef6a49b0f8e0a
+      RELEASED: b-20
+      RELEASED_FILE: Draggy-3.0.20-macos-universal.zip
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: bash probe.sh
+      - run: node check/check.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: probe-${{ matrix.os }}
+          name: try-${{ matrix.os }}
           path: out
           retention-days: 7
