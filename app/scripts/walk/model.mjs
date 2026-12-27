@@ -63,7 +63,8 @@ export function createModel(replies) {
     }
     if (gone) return;
     if (reply.call) send({ tool_calls: [{ index: 0, id: `call_${asked.length}`, type: "function", function: { name: reply.call.name, arguments: JSON.stringify(reply.call.args) } }] });
-    send({}, reply.call ? "tool_calls" : "stop", { usage: { prompt_tokens: 900, completion_tokens: words, total_tokens: 900 + words } });
+    const used = reply.full ? 122_000 : 900;
+    send({}, reply.call ? "tool_calls" : "stop", { usage: { prompt_tokens: used, completion_tokens: words, total_tokens: used + words } });
     response.end("data: [DONE]\n\n");
     if (record) record.told = true;
   }

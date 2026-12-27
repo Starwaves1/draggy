@@ -238,6 +238,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
         return file ? { success: true, files: [{ path: `/home/you/${file.name}`, ...file }] } : { success: false, cancelled: true };
       },
     },
+    exportChat: ({ defaultName }) => ({ saved: true, file: `/home/you/Documents/${defaultName}` }),
     readDocument: (filename) => ({ success: true, text: `The stand-in cannot read ${filename}. In the real app its text is here.` }),
     createFile: (filename, content) => (created.push({ name: filename, content }), { success: true, filename, filepath: `/home/you/Draggy/${filename}` }),
     listCreatedFiles: () => ({ success: true, files: [] }),
