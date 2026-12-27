@@ -47,7 +47,7 @@ function install() {
   bridge.db = undefined;
   openShell = vi.fn(async () => ({ success: true, id: `shell-${++shells}`, shell: "bash" }));
   bridge.shell!.open = openShell;
-  Object.assign(bridge.git!, { log: async () => ({ success: true, commits: [] }), changes: async () => ({ success: true, files: [] }), branches: async () => ({ success: true, branches: [] }) });
+  Object.assign(bridge.git!, { log: async () => ({ success: true, commits: [] }), diff: async () => ({ success: true, diff: "" }), branches: async () => ({ success: true, branches: [] }) });
   bridge.chats!.folder = async (id: string) => ({ success: true, path: `/chats/${id}` });
 }
 

@@ -49,7 +49,7 @@ beforeEach(() => {
   });
   Object.assign(window.draggy!.git, {
     log: async () => ({ success: true, commits: [] }),
-    changes: async () => ({ success: true, files: [] }),
+    diff: async () => ({ success: true, files: [] }),
   });
   Object.assign(window.draggy!.files, {
     list: async () => ({ success: true, entries: [{ name: "main.ts", path: `${PROJECT}/main.ts`, isDirectory: false, size: 3, modified: 0 }] }),
