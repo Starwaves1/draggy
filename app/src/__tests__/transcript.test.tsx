@@ -528,7 +528,7 @@ describe("opening a saved chat", () => {
     /** The window reloads with the user this far into a row. */
     const reloadAt = (row: number, offset: number) => {
       const stops = [
-        providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+        providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
         provideReading(() => ({ chatId: "c1", row, offset })),
       ];
       keepPlace();
