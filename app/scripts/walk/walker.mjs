@@ -43,20 +43,21 @@ export async function walk(p, plan, sleep, browse) {
     await p.mouse.click(x, y);
   }
 
-  async function until(what, text, limit) {
+  async function until(what, texts, limit) {
     // In pieces, since one long call into the page would run into the browser's own limit.
     let waited = 0;
     for (;;) {
-      const answer = await inPage("until", what, text, Math.min(4000, limit - waited));
+      const answer = await inPage("until", what, texts, Math.min(4000, limit - waited));
       if (answer.after !== undefined) return answer.after;
       waited += 4000;
       if (waited < limit) continue;
-      throw new Error(what === "text" ? `"${text}" did not appear in ${limit / 1000} s` : answer.answering ? `the answer had not ended after ${limit / 1000} s` : "no answer began");
+      throw new Error(what === "text" ? `"${texts.join('" or "')}" did not appear in ${limit / 1000} s` : answer.answering ? `the answer had not ended after ${limit / 1000} s` : "no answer began");
     }
   }
 
   const take = {
-    click: async ({ name, nth, file }) => {
+    click: async ({ name, nth, file, maybe }) => {
+      if (maybe && !(await inPage("has", name))) return;
       if (file) await p.evaluate((file) => fetch("/__walk/choose", { method: "POST", body: JSON.stringify(file) }).then(() => 1), file);
       await click(name, nth);
     },
@@ -80,8 +81,8 @@ export async function walk(p, plan, sleep, browse) {
       await inPage("arm");
       await p.mouse.wheel(0, to === "up" ? -600 : 600);
     },
-    wait: ({ text, limit }) => until("text", text, limit),
-    answer: ({ limit }) => until("answer", null, limit),
+    wait: ({ text, other, limit }) => until("text", other === undefined ? [text] : [text, other], limit),
+    answer: ({ limit }) => until("answer", [], limit),
     pause: ({ ms }) => sleep(ms),
     see: async ({ text, not }) => {
       if ((await inPage("has", text)) === Boolean(not)) throw new Error(not ? `"${text}" is there` : `"${text}" is not there`);
