@@ -58,8 +58,10 @@ beforeEach(() => {
   install();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A save still waiting would write this test's chats into the next one.
+  await flushSessionSaves();
   resetSessions();
   clearFakeDraggyApi();
   localStorage.clear();
@@ -82,6 +84,7 @@ async function open(mode: "chat" | "code") {
 async function restart(mode: "chat" | "code") {
   await act(() => flushSessionSaves());
   cleanup();
+  await flushSessionSaves();
   resetSessions();
   install();
   await open(mode);
