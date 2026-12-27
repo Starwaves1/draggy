@@ -7,7 +7,7 @@ function firstChange({ moved, do: kind }) {
   if (!moved) return "";
   if (kind === "open") return `${moved.still ? "" : "still moving"}`;
   if (moved.first === null) return "**nothing changed**";
-  return `${moved.first} ms${moved.movingBefore ? " (already moving)" : ""}`;
+  return `${moved.first} ms${moved.every ? ` (±${moved.every})` : ""}${moved.movingBefore ? " (already moving)" : ""}`;
 }
 
 function describe({ role, name, ...states }) {
