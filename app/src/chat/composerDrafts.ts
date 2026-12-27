@@ -163,7 +163,11 @@ export async function restoreDraftFiles(): Promise<void> {
     sessionStorage.removeItem(FILES_KEY);
     const saved = await window.draggy?.db?.get(FILES_KEY);
     const files = JSON.parse(saved?.value || "{}") as Record<string, Attachment[]>;
-    for (const [key, kept] of Object.entries(files)) updateDraft(key, (draft) => ({ files: [...kept, ...draft.files] }));
+    // Pasted text also survives by itself, so its card may be back already.
+    const same = (one: Attachment) => (other: Attachment) => one.type === other.type && one.name === other.name && one.content === other.content;
+    for (const [key, kept] of Object.entries(files)) {
+      updateDraft(key, (draft) => ({ files: [...kept, ...draft.files.filter((file) => !kept.some(same(file)))] }));
+    }
     await window.draggy?.db?.set(FILES_KEY, "");
   } catch (error) {
     logSwallow("chat", error, "the draft comes back without its attachments");
