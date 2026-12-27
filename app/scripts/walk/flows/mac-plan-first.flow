@@ -30,7 +30,7 @@ model: say "Done: there is a contact line, and the heading is green."
 - hover first "Add a contact line and make"
 - wait 1 seconds
 - look
-- click "Rewind to here" if it is there
+- click first "Rewind to here"
 - wait 2 seconds
 - look
 - press Escape

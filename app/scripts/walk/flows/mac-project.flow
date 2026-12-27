@@ -28,9 +28,6 @@ model: say "All right, I left README.md alone."
 - hover first "Open every day, 7 am to 3 pm."
 - wait 1 seconds
 - look
-- click last "Open every day, 7 am to 3 pm."
-- wait 1 seconds
-- look
 - type "Delete the README" into "Message"
 - press Enter
 - wait for "Needs your approval"

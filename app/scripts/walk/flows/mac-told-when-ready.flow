@@ -10,3 +10,8 @@ model: slowly say "First you take everything out of the cupboard. Then you wipe 
 - look
 - wait 14 seconds
 - look
+- come back
+- look
+- wait 3 seconds
+- look
+- see "heavy ones below"

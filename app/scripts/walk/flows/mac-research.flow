@@ -1,10 +1,12 @@
 # Get a longer report with sources
 // row 65
-model: call start_research {"question":"How did lighthouses work before electricity?","sub_questions":"Fuels | Which fuels were used?\nLens | What did the Fresnel lens change?","depth":"quick"}
+model: call start_research {"question":"How did lighthouses work before electricity?","sub_questions":"Lenses | Who first used a lens?\nFresnel | What did the Fresnel lens change?","depth":"quick"}
 model: call search_web {"query":"lighthouse fuels before electricity"}
 model: call read_url {"url":"https://en.wikipedia.org/wiki/Fresnel_lens"}
+model: call add_note {"sub_question":1,"claim":"Thomas Rogers was the first to use a lens in a lighthouse.","quote":"The first person to focus a lighthouse beam using a lens was the London glass-cutter Thomas Rogers","source_id":"s1"}
+model: call add_note {"sub_question":2,"claim":"The Fresnel lens lets the light be seen from much further away.","quote":"Because of its use in lighthouses, it has been called \"the invention that saved a million ships\".","source_id":"s1"}
 model: call finish_research {}
-model: say "# Lighthouses before electricity\n\nThey burned wood, then oil, and the Fresnel lens made the light reach much further."
+model: say "# Lighthouses before electricity\n\nThe London glass-cutter Thomas Rogers was the first to use a lens [n1]. The Fresnel lens let the light be seen from much further away [n2]."
 model: say "That is the report."
 
 - type "Write me a report on how lighthouses worked before electricity" into "Ask anything"
@@ -12,7 +14,9 @@ model: say "That is the report."
 - wait 5 seconds
 - look
 - click "Start research" if it is there
-- wait 10 seconds
+- wait 20 seconds
 - look
 - wait 15 seconds
+- look
+- scroll down
 - look

@@ -15,7 +15,7 @@ model: say "Good morning."
 - click "Voice input"
 - wait 4 seconds
 - look
-- click "Voice input" if it is there
+- click "Listening" if it is there
 - wait 5 seconds
 - look
 - press Escape
@@ -25,5 +25,5 @@ model: say "Good morning."
 - click "Download voice pack" if it is there
 - wait 60 seconds
 - look
-- wait 45 seconds
+- wait 90 seconds
 - look

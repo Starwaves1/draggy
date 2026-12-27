@@ -27,8 +27,10 @@ model: say "For the soup you need two leeks, three potatoes and a little **nutme
 - press Enter
 - wait 5 seconds
 - look
-- press Escape
+- come back
+- wait 1 seconds
 - click "Settings"
+- wait 1 seconds
 - click "Statistics"
 - wait 2 seconds
 - look

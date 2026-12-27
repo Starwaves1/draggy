@@ -6,11 +6,8 @@ model: say "The bakery is open Tuesday to Sunday, 7 am to 1 pm."
 - click "Settings"
 - click "Remote access"
 - look
-- click "Allow remote access"
-- wait 4 seconds
-- look
 - click "Pair a device" if it is there
-- wait 4 seconds
+- wait 10 seconds
 - look
 - click "Library"
 - look
