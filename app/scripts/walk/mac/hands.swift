@@ -145,7 +145,7 @@ func watch(_ limit: Double, _ act: () -> Void) -> [String: Any] {
 }
 
 func answer(_ command: [String: Any]) -> [String: Any] {
-  let limit = command["limit"] as? Double ?? 1500
+  let limit = command["limit"] as? Double ?? 4000
   switch command["do"] as? String {
   case "trusted": return ["trusted": AXIsProcessTrusted(), "sees": capture != nil]
   case "look": return look()
