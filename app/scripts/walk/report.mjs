@@ -11,7 +11,7 @@ function firstChange({ moved, do: kind }) {
 }
 
 function describe({ role, name, ...states }) {
-  const notes = Object.entries(states).map(([state, value]) => (value === true ? state : `${state}: "${value}"`));
+  const notes = Object.entries(states).filter(([, value]) => value !== undefined).map(([state, value]) => (value === true ? state : `${state}: "${value}"`));
   return `${role} ${name ? `"${name}"` : "**without a name**"}${notes.length ? ` (${notes.join(", ")})` : ""}`;
 }
 

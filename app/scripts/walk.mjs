@@ -105,12 +105,13 @@ async function gateway(request, response) {
 }
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".woff2": "font/woff2", ".json": "application/json", ".png": "image/png" };
+const ISOLATED = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "credentialless" };
 const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#7a9cc6"/><circle cx="6" cy="2" r="1" fill="#ffe08a"/><path d="M0 8V6l2-2 2 2 1-1 3 3z" fill="#3c6e47"/></svg>`;
 
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, "http://localhost");
   const json = (body) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
-  if (pathname === "/__walk/blank") return response.writeHead(200, { "content-type": "text/html" }).end("<title>Walk</title>");
+  if (pathname === "/__walk/stage") return response.writeHead(200, { "content-type": "text/html", ...ISOLATED }).end(`<title>Walk</title><body style="margin:0"><iframe allow="clipboard-write" style="border:0;display:block;width:${flow.size.width}px;height:${flow.size.height}px"></iframe>`);
   if (pathname === "/__walk/open") return response.writeHead(302, { location: desktop.page() }).end();
   if (pathname === "/__walk/call") return json(await call(await readBody(request)));
   if (pathname === "/__walk/shell.js") return response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(`(${installShell})(${JSON.stringify({ settings: desktop.settings() })});(${installEyes})();`);
@@ -141,14 +142,14 @@ const server = createServer(async (request, response) => {
   if (pathname === "/") body = body.toString("utf8").replace("<head>", '<head><script src="/__walk/shell.js"></script>');
   // A browser does not know the scheme the desktop app serves its own pictures under.
   else if (type === MIME[".js"]) body = body.toString("utf8").replaceAll("draggy://${", "/__walk/draggy/${");
-  response.writeHead(200, { "content-type": type, "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "credentialless" }).end(body);
+  response.writeHead(200, { "content-type": type, ...ISOLATED }).end(body);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
 for (const { file } of flow.steps) if (file && !existsSync(path.resolve(path.dirname(flowFile), "files", file))) throw new Error(`There is no files/${file} beside the flow`);
 const plan = { origin: `http://127.0.0.1:${server.address().port}`, out, size: flow.size, steps: flow.steps };
 const script = path.join(out, "ardia.js");
-writeFileSync(script, `const p = await openTab(${JSON.stringify(`${plan.origin}/__walk/blank`)});\nreturn await (${walk})(p, ${JSON.stringify(plan)}, sleep);\n`);
+writeFileSync(script, `const p = await openTab(${JSON.stringify(`${plan.origin}/__walk/stage`)});\nreturn await (${walk})(p, ${JSON.stringify(plan)}, sleep);\n`);
 const [ardia, ...ardiaArgs] = (process.env.WALK_ARDIA ?? "ardia browse script").split(" ");
 const browser = spawn(ardia, [...ardiaArgs, "--session", `walk-${process.pid}`, "--close", "--timeout", "160s", "-f", script], { detached: true });
 // The session goes with the walk, or it would keep a place in a browser others share.

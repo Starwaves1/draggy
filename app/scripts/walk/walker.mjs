@@ -2,15 +2,23 @@
  * a page with Playwright's calls, the plan and a pause. Each step goes back to the walk's server at once, so a walk that is cut
  * off still leaves the steps it took. */
 export async function walk(p, plan, sleep) {
-  const inPage = (name, ...args) => p.evaluate((name, args) => window.__walk[name](...args), name, args);
+  // The app sits in a frame of the flow's own size, since Ardia gives clicks and keys only to a tab it shows, and a
+  // shown tab is as large as the window.
+  const inPage = (name, ...args) => p.evaluate((name, args) => frames[0].__walk[name](...args), name, args);
   const report = (step) => p.evaluate((step) => fetch("/__walk/step", { method: "POST", body: JSON.stringify(step) }).then(() => 1), step);
   const isMac = plan.mac;
 
   async function open() {
-    await p.goto(`${plan.origin}/__walk/open`);
+    await p.evaluate(() => {
+      document.querySelector("iframe").src = "/__walk/open";
+    });
+    await sleep(300);
     for (let tries = 0; tries < 100; tries += 1) {
-      const ready = await p.evaluate(() => Boolean(window.__walk && document.querySelector("#root")?.childElementCount));
-      if (ready) return inPage("settle", 3000);
+      const ready = await p.evaluate(() => Boolean(frames[0].__walk && frames[0].document.querySelector("#root")?.childElementCount));
+      if (ready) {
+        await p.evaluate(() => frames[0].focus());
+        return inPage("settle", 3000);
+      }
       await sleep(100);
     }
     throw new Error("the app drew nothing in 10 seconds");
@@ -78,16 +86,7 @@ export async function walk(p, plan, sleep) {
     restart: open,
   };
 
-  // Ardia lists a new tab only after a moment, and refuses a size until then.
-  for (let tries = 0; ; tries += 1) {
-    try {
-      await p.setViewportSize(plan.size);
-      break;
-    } catch (error) {
-      if (tries === 8) throw error;
-      await sleep(700);
-    }
-  }
+  await p.bringToFront();
   const steps = [{ do: "open", words: "open Draggy" }, ...plan.steps];
   for (const [index, step] of steps.entries()) {
     const result = { index, words: step.words, do: step.do };
@@ -103,7 +102,7 @@ export async function walk(p, plan, sleep) {
       result.problem = String(error?.message ?? error).split("\n")[0];
     }
     const picture = `${String(index).padStart(2, "0")}.png`;
-    await p.screenshot({ path: `${plan.out}/${picture}` });
+    await p.screenshot({ path: `${plan.out}/${picture}`, clip: { x: 0, y: 0, ...plan.size } });
     await report({ ...result, picture, ...(await inPage("look").catch(() => ({}))) });
     if (result.problem) return "stopped";
   }

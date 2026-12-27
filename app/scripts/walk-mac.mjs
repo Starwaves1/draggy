@@ -166,7 +166,7 @@ async function walkStep(step, index) {
   result.picture = `${String(index).padStart(2, "0")}.png`;
   execFileSync("screencapture", ["-x", path.join(out, result.picture)]);
   const { controls = [], texts = [] } = await ask({ do: "look" }).catch(() => ({}));
-  steps.push({ ...result, controls: controls.map(({ box: _box, field: _field, ...about }) => about), texts: texts.map(({ text }) => text) });
+  steps.push({ ...result, controls: controls.map((one) => ({ ...one, box: undefined, field: undefined })), texts: texts.map(({ text }) => text) });
   console.log(`${String(index).padStart(3)}  ${step.words}${result.problem ? `\n     STOPPED: ${result.problem}` : ""}`);
   return !result.problem;
 }
