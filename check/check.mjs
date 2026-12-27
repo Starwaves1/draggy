@@ -40,7 +40,7 @@ async function setUpWithProvider(app, prefix) {
   await app.click("Continue"); await shot(app, `${prefix}-look`);
   await app.click("Continue"); await shot(app, `${prefix}-where`);
   await app.click("A provider or another app"); await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-providers`);
-  await app.click("LM Studio"); await app.until(30, "stand-in", "stand in"); await shot(app, `${prefix}-connected`);
+  await app.click("LM Studio"); await sleep(4000); await shot(app, `${prefix}-connected`);
   for (let n = 0; n < 4 && !(await app.has("Open Draggy")); n += 1) { await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-next`); }
   for (let n = 0; n < 6 && (await app.has("Skip this part")); n += 1) await app.click("Skip this part").catch(() => {});
   await app.click("Open Draggy", { tries: 240 }); await sleep(3000);

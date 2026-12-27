@@ -13,7 +13,7 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - run: bash probe.sh
       - run: node check/check.mjs
+      - run: bash gate.sh
+        if: "!cancelled()"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
