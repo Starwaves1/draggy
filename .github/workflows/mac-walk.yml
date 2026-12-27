@@ -45,6 +45,7 @@ jobs:
       - name: Walk
         working-directory: app
         run: |
+          curl -s https://api.github.com/rate_limit | jq -c '"GitHub allows this address \(.rate.limit) calls an hour, \(.rate.remaining) left"'
           failed=0
           while read -r name; do
             node scripts/walk-mac.mjs "scripts/walk/flows/$name.flow" --app ../draggy-app/draggy --out "../walks/$name" < /dev/null || failed=1
