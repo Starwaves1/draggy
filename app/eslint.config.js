@@ -32,9 +32,9 @@ export default defineConfig([
       globals: { ...globals.node },
     },
   },
-  // The benchmark runs parts of these inside the page it opens.
+  // The benchmark and the walks run parts of these inside the page they open.
   {
-    files: ['scripts/ui-bench.mjs', 'scripts/ui-bench/shell.mjs'],
+    files: ['scripts/ui-bench.mjs', 'scripts/ui-bench/shell.mjs', 'scripts/walk/page.mjs', 'scripts/walk/walker.mjs'],
     languageOptions: { globals: globals.browser },
   },
 ])

@@ -1,0 +1,20 @@
+# First start and first answer
+// A new person opens Draggy for the first time and wants one answer. LM Studio already runs on their computer.
+start: fresh
+model: think "They want ideas for a rainy weekend. Three will do." say "Here are three ideas for a rainy weekend:\n\n1. **Bake bread.** It fills an afternoon.\n2. **Visit a small museum.** They are quiet when it rains.\n3. **Sort your photos** from the summer."
+
+- click "Continue"
+- click "Continue"
+- click "A provider or another app"
+- click "Continue"
+- click "LM Studio"
+- wait for "stand-in-model"
+- click "Continue"
+- click "Continue"
+- wait for "Everything passed"
+- click "Open Draggy"
+- type "What can I do on a rainy weekend?" into "Ask anything"
+- press Enter
+- wait for "Here are three"
+- wait for the answer
+- see "Sort your photos"

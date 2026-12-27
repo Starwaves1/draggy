@@ -1,0 +1,102 @@
+/** Takes the steps of a flow in one browser tab. Ardia runs this function's source, so it uses only what it is given:
+ * a page with Playwright's calls, the plan and a pause. Each step goes back to the walk's server at once, so a walk that is cut
+ * off still leaves the steps it took. */
+export async function walk(p, plan, sleep) {
+  const inPage = (name, ...args) => p.evaluate((name, args) => window.__walk[name](...args), name, args);
+  const report = (step) => p.evaluate((step) => fetch("/__walk/step", { method: "POST", body: JSON.stringify(step) }).then(() => 1), step);
+  const isMac = plan.mac;
+
+  async function open() {
+    await p.goto(`${plan.origin}/__walk/open`);
+    for (let tries = 0; tries < 100; tries += 1) {
+      const ready = await p.evaluate(() => Boolean(window.__walk && document.querySelector("#root")?.childElementCount));
+      if (ready) return inPage("settle", 3000);
+      await sleep(100);
+    }
+    throw new Error("the app drew nothing in 10 seconds");
+  }
+
+  /** Finds a thing by name, waiting up to four seconds for it as a person would. */
+  async function pointOf(name, nth, kind) {
+    for (let tries = 0; ; tries += 1) {
+      const { point, problem, retry } = await inPage("find", name, nth ?? null, kind);
+      if (point) return point;
+      if (!retry || tries >= 40) throw new Error(problem);
+      await sleep(100);
+    }
+  }
+
+  async function click(name, nth, kind) {
+    const { x, y } = await pointOf(name, nth, kind);
+    await inPage("arm");
+    await p.mouse.click(x, y);
+  }
+
+  async function until(what, text, limit) {
+    // In pieces, since one long call into the page would run into the browser's own limit.
+    let waited = 0;
+    for (;;) {
+      const answer = await inPage("until", what, text, Math.min(4000, limit - waited));
+      if (answer.after !== undefined) return answer.after;
+      waited += 4000;
+      if (waited < limit) continue;
+      throw new Error(what === "text" ? `"${text}" did not appear in ${limit / 1000} s` : answer.answering ? `the answer had not ended after ${limit / 1000} s` : "no answer began");
+    }
+  }
+
+  const take = {
+    click: async ({ name, nth, file }) => {
+      if (file) await p.evaluate((file) => fetch("/__walk/choose", { method: "POST", body: JSON.stringify(file) }).then(() => 1), file);
+      await click(name, nth);
+    },
+    hover: async ({ name, nth }) => {
+      const { x, y } = await pointOf(name, nth, "text");
+      await p.mouse.move(x, y);
+    },
+    type: async ({ text, field, replace }) => {
+      if (field) await click(field, undefined, "field");
+      if (replace) await p.keyboard.press(isMac ? "Meta+a" : "Control+a");
+      await inPage("arm");
+      await p.keyboard.type(text);
+    },
+    press: async ({ key }) => {
+      await inPage("arm");
+      await p.keyboard.press(key.replace(/^Mod\+/i, isMac ? "Meta+" : "Control+"));
+    },
+    scroll: async ({ to }) => {
+      await p.mouse.move(plan.size.width / 2, plan.size.height / 2);
+      await inPage("arm");
+      await p.mouse.wheel(0, to === "up" ? -600 : 600);
+    },
+    wait: ({ text, limit }) => until("text", text, limit),
+    answer: ({ limit }) => until("answer", null, limit),
+    pause: ({ ms }) => sleep(ms),
+    see: async ({ text, not }) => {
+      if ((await inPage("has", text)) === Boolean(not)) throw new Error(not ? `"${text}" is there` : `"${text}" is not there`);
+    },
+    look: () => {},
+    restart: open,
+  };
+
+  await p.setViewportSize(plan.size);
+  const steps = [{ do: "open", words: "open Draggy" }, ...plan.steps];
+  for (const [index, step] of steps.entries()) {
+    const result = { index, words: step.words, do: step.do };
+    try {
+      if (index === 0) result.moved = await open();
+      else {
+        const after = await take[step.do](step);
+        if (["wait", "answer"].includes(step.do)) result.after = after;
+        const moved = await inPage("settle", 1500);
+        if (["click", "type", "press", "scroll"].includes(step.do)) result.moved = moved;
+      }
+    } catch (error) {
+      result.problem = String(error?.message ?? error).split("\n")[0];
+    }
+    const picture = `${String(index).padStart(2, "0")}.png`;
+    await p.screenshot({ path: `${plan.out}/${picture}` });
+    await report({ ...result, picture, ...(await inPage("look").catch(() => ({}))) });
+    if (result.problem) return "stopped";
+  }
+  return "walked";
+}

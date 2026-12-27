@@ -33,6 +33,7 @@
     "clips": "node scripts/clips.cjs",
     "browser:eval": "node scripts/browser-eval.cjs",
     "bench:ui": "node scripts/ui-bench.mjs",
+    "walk": "node scripts/walk.mjs",
     "bench:engine": "node scripts/bench-engine.cjs",
     "check": "npm run typecheck && npm run lint && npm run test",
     "icons": "node scripts/make-icons.mjs",
