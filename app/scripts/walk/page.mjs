@@ -7,6 +7,8 @@ export function installShell(seed) {
     sessionStorage.setItem("walk", "1");
     if (seed.settings) localStorage.setItem("draggy_settings", seed.settings);
   }
+  const realMedia = window.matchMedia.bind(window);
+  window.matchMedia = (query) => realMedia(query.replace(/\((any-)?(hover: ?hover|pointer: ?fine)\)/g, "(min-width: 0px)"));
   const callbacks = new Map();
   const listeners = new Map();
   const staged = new Map();

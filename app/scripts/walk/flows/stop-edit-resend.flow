@@ -10,7 +10,6 @@ model: say "Three days in Lisbon: the old town first, then Belém, then a day at
 - hover last "Plan a week in Portugal"
 - click "Edit"
 - replace with "Plan three days in Lisbon"
-- look
-- press Enter
+- click "Save"
 - wait for the answer
 - see "Cascais"
