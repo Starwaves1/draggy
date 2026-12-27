@@ -140,7 +140,7 @@ export function installEyes() {
     if (hits.length === 0) hits = named((text) => text.includes(wanted));
     if (hits.length === 0 && withText(wanted).length > 0) return { problem: `"${name}" is there as text, but it is nothing a person can click` };
     if (hits.length === 0) return { problem: `nothing called "${name}" is on the screen`, retry: true };
-    if (hits.length > 1 && nth === undefined) return { problem: `${hits.length} things are called "${name}", say which: first, 2nd, last` };
+    if (hits.length > 1 && nth == null) return { problem: `${hits.length} things are called "${name}", say which: first, 2nd, last` };
     const element = hits.at(nth ?? 0);
     if (!element) return { problem: `there are only ${hits.length} called "${name}"` };
     if (element.disabled || element.getAttribute("aria-disabled") === "true") return { problem: `"${name}" is switched off`, retry: true };

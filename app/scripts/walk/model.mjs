@@ -29,13 +29,15 @@ export function createModel(replies) {
       lastRole: last.role,
       messages: messages.length,
       tools: (body.tools ?? []).length,
+      // Only for walk.json: whether a memory or an instruction from the settings got here.
+      system: textOf(messages.find((message) => message.role === "system")?.content),
       // Whether the attached file reached the model is part of what a walk checks.
       sent: textOf([...messages].reverse().find((message) => message.role === "user")?.content).slice(-1500),
     });
     if (reply.call && !(body.tools ?? []).some((tool) => tool.function?.name === reply.call.name)) {
       asked.at(-1).problem = `the app offered no tool ${reply.call.name}, only: ${(body.tools ?? []).map((tool) => tool.function?.name).join(", ") || "none"}`;
     }
-    return { ...reply, record: asked.at(-1) };
+    return { ...reply, record: asked.at(-1), whole: body.stream === false };
   }
 
   /** Writes `reply` as server-sent events. Ends early when the reader leaves, as after Stop. */
@@ -49,6 +51,13 @@ export function createModel(replies) {
     });
     const send = (delta, finish = null, more = {}) =>
       response.write(`data: ${JSON.stringify({ id: "walk", object: "chat.completion.chunk", model: MODEL_ID, choices: [{ index: 0, delta, finish_reason: finish }], ...more })}\n\n`);
+    if (reply.whole) {
+      await sleep(pace.first);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ object: "chat.completion", model: MODEL_ID, choices: [{ index: 0, message: { role: "assistant", content: reply.say ?? "" }, finish_reason: "stop" }] }));
+      if (record) record.told = true;
+      return;
+    }
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     response.flushHeaders();
     let words = 0;
@@ -63,7 +72,8 @@ export function createModel(replies) {
     }
     if (gone) return;
     if (reply.call) send({ tool_calls: [{ index: 0, id: `call_${asked.length}`, type: "function", function: { name: reply.call.name, arguments: JSON.stringify(reply.call.args) } }] });
-    send({}, reply.call ? "tool_calls" : "stop", { usage: { prompt_tokens: 900, completion_tokens: words, total_tokens: 900 + words } });
+    const used = reply.full ? 122_000 : 900;
+    send({}, reply.call ? "tool_calls" : "stop", { usage: { prompt_tokens: used, completion_tokens: words, total_tokens: used + words } });
     response.end("data: [DONE]\n\n");
     if (record) record.told = true;
   }

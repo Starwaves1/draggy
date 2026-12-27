@@ -23,7 +23,7 @@ export function writeReport({ flow, steps, unknown, asked, left, logged, where, 
   if (unknown.length) lines.push("Whatever looks empty or broken below may be the stand-in's fault. Add these to `scripts/walk/desktop.ts`:", "", ...unknown.map(({ name, args, step }) => `- \`${name}\` ${args} at step ${step}`), "");
   lines.push("| # | Step | First change | Waited | Clickable | Picture |", "| --- | --- | --- | --- | --- | --- |");
   for (const step of steps) {
-    lines.push(`| ${step.index} | ${cell(step.words)}${step.problem ? `<br>**${cell(step.problem)}**` : ""} | ${firstChange(step)} | ${step.after === undefined ? "" : `${(step.after / 1000).toFixed(1)} s`} | ${step.controls?.length ?? ""} | [${step.picture}](${step.picture}) |`);
+    lines.push(`| ${step.index} | ${cell(step.words)}${step.problem ? `<br>**${cell(step.problem)}**` : step.skipped ? `<br>skipped: ${cell(step.skipped)}` : ""} | ${firstChange(step)} | ${step.after === undefined ? "" : `${(step.after / 1000).toFixed(1)} s`} | ${step.controls?.length ?? ""} | [${step.picture}](${step.picture}) |`);
   }
   lines.push("", `First change is the time from the click or key to the first frame in which something on the screen had changed. Waited counts from the last click or key.${where.includes("Mac") ? " On the Mac both are rough: the screen is looked at every ± ms, and Waited includes the walk's own pictures and looking, up to a few seconds." : ""}`, "", "## What the model was asked", "");
   for (const [index, one] of asked.entries()) {

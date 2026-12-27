@@ -57,7 +57,10 @@ export async function walk(p, plan, sleep, browse) {
 
   const take = {
     click: async ({ name, nth, file, maybe }) => {
-      if (maybe && !(await inPage("has", name))) return;
+      if (maybe) {
+        const { point, problem } = await inPage("find", name, nth ?? null, null);
+        if (!point) return { skipped: problem };
+      }
       if (file) await p.evaluate((file) => fetch("/__walk/choose", { method: "POST", body: JSON.stringify(file) }).then(() => 1), file);
       await click(name, nth);
     },
@@ -115,8 +118,9 @@ export async function walk(p, plan, sleep, browse) {
       else {
         const after = await take[step.do](step);
         if (["wait", "answer"].includes(step.do)) result.after = after;
+        if (after?.skipped) result.skipped = after.skipped;
         const moved = await inPage("settle", 1500);
-        if (["click", "type", "press", "scroll"].includes(step.do)) result.moved = moved;
+        if (!result.skipped && ["click", "type", "press", "scroll"].includes(step.do)) result.moved = moved;
       }
     } catch (error) {
       result.problem = String(error?.message ?? error).split("\n")[0];

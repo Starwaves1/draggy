@@ -2,7 +2,9 @@
  * typed by the app's own API, so a changed shape fails the type check. Whatever is missing here is reported, never
  * answered: an app that shows nothing because the stand-in kept quiet would look like a finding. */
 import { createDraggyApi } from "../../src/platform/draggyApi.ts";
-import type { ChatSession, Message, OnboardingRecord, ProviderInstance, ProviderModel, Workspace } from "../../src/types";
+import type { Memory } from "../../src/project/autoMemory.ts";
+import type { PriceTable } from "../../src/stats/cost.ts";
+import type { ChatSession, Message, MetricRow, OnboardingRecord, ProviderInstance, ProviderModel, Workspace } from "../../src/types";
 
 type Api = NonNullable<Window["draggy"]>;
 type Answers<T> = {
@@ -10,11 +12,11 @@ type Answers<T> = {
 };
 
 export interface DesktopOptions {
-  /** `ready` is an app that has a model and no chats. `fresh` opens the first-run setup on a computer where LM Studio
+  /** `ready` is an app that has a local model and no chats, `cloud` one that has a provider with a key. `fresh` opens the first-run setup on a computer where LM Studio
    * runs, `bare` the same on a computer with no model at all. */
-  start: "fresh" | "bare" | "ready";
+  start: "fresh" | "bare" | "ready" | "cloud";
   model: string;
-  prices: unknown;
+  prices: PriceTable;
   emit: (channel: string, payload: unknown) => void;
   /** The file the flow chose for the next dialog; null means the person closed it. */
   chooseFile: () => { name: string; size: number; data: string } | null;
@@ -30,9 +32,11 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
   const values = new Map<string, string>();
   const workspaces = new Map<string, Workspace>();
   const providers = new Map<string, ProviderInstance>();
+  const turns: MetricRow[] = [];
   const created: { name: string; content: string }[] = [];
   const installed: { filename: string; size: number }[] = [];
-  let setup: OnboardingRecord | null = start === "ready" ? { version: 1, status: "done", path: "provider" } : null;
+  const isSetUp = start === "ready" || start === "cloud";
+  let setup: OnboardingRecord | null = isSetUp ? { version: 1, status: "done", path: "provider" } : null;
   let engineReady = false;
   let engineModel: string | null = null;
 
@@ -56,9 +60,9 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     cloud: instance.kind !== "local", pinned: instance.pinnedModels.includes(model), noise: false, override: null,
   }];
 
-  if (start === "ready") {
-    const ready = addProvider("lmstudio")!;
-    ready.enabled = true;
+  if (isSetUp) {
+    const ready = addProvider(start === "cloud" ? "openai" : "lmstudio")!;
+    Object.assign(ready, { enabled: true, hasKey: ready.needsKey, keyHint: ready.needsKey ? "a1b2" : "" });
     ready.pinnedModels = [model];
     values.set("draggy_settings", JSON.stringify({ modelName: `@${ready.id}/${model}`, language: "en" }));
   }
@@ -109,13 +113,25 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
         results: [...chats.values()].flatMap((chat) =>
           chat.messages
             .filter((message) => message.content.toLowerCase().includes(query.toLowerCase()))
-            .map((message) => ({ chatId: chat.id, messageId: message.id, title: chat.title, role: message.role, snippet: message.content.slice(0, 160), updatedAt: chat.updatedAt }) as never),
+            .map((message) => ({ chatId: chat.id, messageId: message.id, title: chat.title, excerpt: message.content.slice(0, 160) })),
         ),
       }),
       get: (key) => ({ success: true, value: values.get(key) ?? null }),
       set: (key, value) => (values.set(key, value), done()),
       importSessions: (sessions) => ({ success: true, imported: sessions.length }),
       stats: () => ({ success: true, stats: { chats: chats.size, messages: 0, attachments: 0, attachmentBytes: 0 } }),
+    },
+    memory: {
+      change: ({ scope, workspaceId = "default", write }) => {
+        const key = scope === "user" ? "memory.user" : `memory.project.${workspaceId}`;
+        const held = JSON.parse(values.get(key) ?? "[]") as Memory[];
+        const change = "change" in write ? write.change : null;
+        const old = change && change.action !== "add" ? held.find((one) => one.id === change.id) : undefined;
+        const page = change && change.action !== "remove" ? { id: `m${held.length + 1}`, title: "", body: "", ...old, ...JSON.parse(JSON.stringify({ title: change.title, body: change.body, topic: change.topic })), updated: Date.now() } : null;
+        const memories = "seed" in write ? write.seed : [...held.filter((one) => one !== old), ...(page ? [page] : [])];
+        values.set(key, JSON.stringify(memories));
+        return { success: true, memories };
+      },
     },
     chats: {
       folder: (chatId) => ({ success: true, path: `/home/you/Draggy/${chatId}` }),
@@ -220,9 +236,10 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       // The wire carries one object here, not the API's own arguments; no answer below reads it.
       pick: () => {
         const file = chooseFile();
-        return file ? { success: true, files: [{ path: `/home/you/${file.name}`, ...file }] } : ({ success: false, cancelled: true } as never);
+        return file ? { success: true, files: [{ path: `/home/you/${file.name}`, ...file }] } : { success: false, cancelled: true, error: "" };
       },
     },
+    exportChat: ({ defaultName }) => ({ saved: true, file: `/home/you/Documents/${defaultName}` }),
     readDocument: (filename) => ({ success: true, text: `The stand-in cannot read ${filename}. In the real app its text is here.` }),
     createFile: (filename, content) => (created.push({ name: filename, content }), { success: true, filename, filepath: `/home/you/Draggy/${filename}` }),
     listCreatedFiles: () => ({ success: true, files: [] }),
@@ -230,7 +247,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       await wait(900);
       return {
         provider: "duckduckgo", tried: ["duckduckgo"], status: "ok",
-        results: ["Overview", "Guide", "Discussion"].map((kind, index) => ({ title: `${kind}: ${query}`, url: `https://example.com/${kind.toLowerCase()}`, snippet: `Result ${index + 1} about ${query}.`, content: `Result ${index + 1} about ${query}.` }) as never),
+        results: ["Overview", "Guide", "Discussion"].map((kind, index) => ({ title: `${kind}: ${query}`, url: `https://example.com/${kind.toLowerCase()}`, snippet: `Result ${index + 1} about ${query}.`, content: `Result ${index + 1} about ${query}.` })),
       };
     },
     readUrl: async (url) => {
@@ -255,12 +272,12 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     library: {
       list: () => ({ success: true, sources: [] }),
       stats: () => ({ success: true, stats: { sources: 0, files: 0, chunks: 0, embedModel: "", ceiling: 0 } }),
-      stack: () => ({ success: true, settings: { embedder: { kind: "local" }, store: { kind: "embedded" } } as never, keys: { embedder: { hasKey: false }, store: { hasKey: false } } }),
+      stack: () => ({ success: true, settings: { embedder: { kind: "local" }, store: { kind: "embedded" } }, keys: { embedder: { hasKey: false }, store: { hasKey: false } } }),
     },
     research: {
       list: () => ({ success: true, runs: [] }),
       resumable: () => ({ success: true, runs: [] }),
-      session: { ready: done as never },
+      session: { ready: done },
     },
     files: {
       list: () => ({ success: true, entries: [] }),
@@ -269,7 +286,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       checkpointsHeld: () => ({ success: true, held: [] }),
       checkpointStatus: () => ({ success: true, states: [] }),
     },
-    git: { status: () => ({ success: true, available: false, isRepo: false }) as never },
+    git: { status: () => ({ success: true, available: false, isRepo: false }) },
     sandbox: {
       status: () => ({ state: "ready" }),
       image: () => null,
@@ -279,14 +296,18 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     browserDriver: { status: () => ({ state: "ready", engine: "chrome-for-testing", version: "149" }) },
     browserAgent: { release: done, trustedSites: () => [] },
     browserPane: { setBounds: done, setVisible: done, closed: done },
-    voice: { status: () => ({ supported: false, installed: false }) as never },
-    tasks: { list: () => ({ success: true, tasks: [] }) as never, hasRunning: () => false as never, takeInbox: () => [] as never, forget: done as never },
+    voice: {
+      status: () => ({
+        supported: false, installed: false, downloading: false, active: false, totalBytes: 0, downloadedBytes: 0, missingFiles: [], voices: [], defaultVoice: "", activeVoice: "", modelsDir: "",
+      }),
+    },
+    tasks: { list: () => ({ success: true, tasks: [] }), hasRunning: () => ({ success: true, running: false }), takeInbox: () => ({ success: true, items: [] }), forget: done },
     shell: { list: () => ({ success: true, shells: [] }) },
     remote: { push: done },
-    commands: { resetState: done as never },
-    metrics: { record: done, list: () => ({ success: true, rows: [] }), summary: () => ({ success: true, summary: null }) },
+    commands: { resetState: done },
+    metrics: { record: (row) => (turns.unshift(row), { success: true }), list: (since = 0) => ({ success: true, rows: turns.filter((row) => row.recordedAt >= since) }) },
     pricing: {
-      table: () => ({ success: true, table: prices as never, origin: "bundled" }),
+      table: () => ({ success: true, table: prices, origin: "bundled" }),
       configure: done,
       rates: () => ({ success: true, rates: null }),
       status: () => ({ success: true }),

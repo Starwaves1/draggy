@@ -25,7 +25,7 @@ const STEPS = [
   ["restart", step("restart"), () => ({ do: "restart" })],
 ];
 
-/** One planned reply: `slowly think "…" say "…" call tool {…}`, `draw "…"` or `fail 429`. */
+/** One planned reply, where `nearly full` says the chat has almost used up the model's room: `slowly think "…" say "…" call tool {…}`, `draw "…"` or `fail 429`. */
 function readReply(line) {
   const reply = {};
   let rest = line.trim();
@@ -35,6 +35,7 @@ function readReply(line) {
     return hit;
   };
   if (take(/^slowly\b/i)) reply.slow = true;
+  if (take(/^nearly full\b/i)) reply.full = true;
   const failed = take(/^fail (\d{3})/i);
   if (failed) reply.fail = Number(failed[1]);
   const think = take(new RegExp(`^think ${TEXT}`, "i"));
@@ -60,7 +61,7 @@ export function readFlow(source) {
       if (line.startsWith("# ")) flow.title = line.slice(2);
       else if (setting?.[1].toLowerCase() === "model") flow.replies.push(readReply(setting[2]));
       else if (setting?.[1].toLowerCase() === "start") {
-        if (!["ready", "fresh", "bare"].includes(setting[2])) throw new Error("start is ready, fresh or bare");
+        if (!["ready", "cloud", "fresh", "bare"].includes(setting[2])) throw new Error("start is ready, cloud, fresh or bare");
         flow.start = setting[2];
       } else if (setting) {
         const [, width, height] = setting[2].match(/^(\d+)x(\d+)$/) ?? [];
