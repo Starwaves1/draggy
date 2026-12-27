@@ -159,7 +159,7 @@ const server = createServer(async (request, response) => {
   let body = readFileSync(file);
   if (pathname === "/") body = body.toString("utf8").replace("<head>", '<head><script src="/__walk/shell.js"></script>');
   // A browser does not know the scheme the desktop app serves its own pictures under.
-  else if (type === MIME[".js"]) body = body.toString("utf8").replaceAll("draggy://${", "/__walk/draggy/${");
+  else if (type === MIME[".js"]) body = body.toString("utf8").replaceAll(/draggy:\/\/(?=\$\{)|http:\/\/draggy\.localhost\/(?=\$\{)/g, "/__walk/draggy/");
   // A hidden display has no mouse of its own, and without one a browser leaves out every hover style.
   else if (type === MIME[".css"]) body = body.toString("utf8").replace(/\((any-)?hover: ?hover\)/g, "(min-width:0px)");
   response.writeHead(200, { "content-type": type, ...ISOLATED }).end(body);

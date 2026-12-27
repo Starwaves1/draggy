@@ -305,7 +305,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     shell: { list: () => ({ success: true, shells: [] }) },
     remote: { push: done },
     commands: { resetState: done },
-    metrics: { record: (row) => (turns.unshift(row), { success: true }), list: (since = 0) => ({ success: true, rows: turns.filter((row) => row.recordedAt >= since) }), summary: () => ({ success: true, summary: null }) },
+    metrics: { record: (row) => (turns.unshift(row), { success: true }), list: (since = 0) => ({ success: true, rows: turns.filter((row) => row.recordedAt >= since) }) },
     pricing: {
       table: () => ({ success: true, table: prices, origin: "bundled" }),
       configure: done,
