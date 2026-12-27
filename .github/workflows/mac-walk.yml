@@ -48,6 +48,8 @@ jobs:
           curl -s https://api.github.com/rate_limit | jq -c '"GitHub allows this address \(.rate.limit) calls an hour, \(.rate.remaining) left"'
           failed=0
           while read -r name; do
+            # What the page remembers lies outside the walk's own folder, so the walk before would leave it behind.
+            ls ~/Library/WebKit 2> /dev/null; rm -rf ~/Library/WebKit/*draggy* ~/Library/Caches/*draggy*
             node scripts/walk-mac.mjs "scripts/walk/flows/$name.flow" --app ../draggy-app/draggy --out "../walks/$name" < /dev/null || failed=1
           done < ../walk-now.txt
           exit $failed
