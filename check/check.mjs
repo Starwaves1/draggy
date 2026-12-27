@@ -161,8 +161,9 @@ await part("A real answer from a small local model", async () => {
   await shot(Try, "local-home");
   // The app opens the last chat, which keeps the model it had.
   await Try.click("New chat"); await sleep(1500);
-  if (await Try.has("[stand-in-model")) { await Try.click("stand-in-model"); await sleep(1000); await shot(Try, "local-model-menu"); await Try.click("Qwen"); await sleep(1500); }
+  if (await Try.has("[stand-in-model")) { await Try.click("stand-in-model"); await sleep(1000); await shot(Try, "local-model-menu"); await Try.click("LFM", { tries: 4 }).catch(() => Try.click("Qwen", { tries: 4 })); await sleep(1500); }
   await shot(Try, "local-new-chat");
+  if (await Try.has("[stand-in-model")) throw new Error("the new chat still uses the stand-in, so an answer would prove nothing");
   await Try.type("Answer with one word: what is the capital of France?", "Ask"); await Try.press("Enter");
   let good = false;
   for (let n = 0; n < 60 && !good; n += 1) { await sleep(3000); good = (await Try.has("Paris")) && !(await Try.has("[Stop")); }
