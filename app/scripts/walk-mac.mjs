@@ -11,6 +11,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { readFlow } from "./walk/flow.mjs";
 import { serveModel } from "./walk/model.mjs";
+import { whyNot } from "./walk/mac/safe.mjs";
 import { writeReport } from "./walk/report.mjs";
 
 const args = process.argv.slice(2);
@@ -18,6 +19,11 @@ const option = (name) => (args.includes(`--${name}`) ? args[args.indexOf(`--${na
 const flowFile = args[0];
 if (process.platform !== "darwin" || !flowFile || !option("app") || !option("out")) {
   console.error("On a Mac: node scripts/walk-mac.mjs <flow file> --app <binary> --out <folder>");
+  process.exit(2);
+}
+const refused = whyNot(path.resolve(option("app")));
+if (refused) {
+  console.error(refused);
   process.exit(2);
 }
 const here = import.meta.dirname;
