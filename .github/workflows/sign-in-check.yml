@@ -54,9 +54,6 @@ jobs:
           if [ "$RUNNER_OS" != Windows ]; then (cd sandbox && cargo build --release); fi
       - name: Build the app
         run: npx tauri build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}'
-      - name: Tests of the accounts
-        working-directory: app/src-tauri
-        run: cargo test -q account
       - name: Sign in as far as the page, on Linux
         if: runner.os == 'Linux'
         run: |
@@ -84,6 +81,10 @@ jobs:
           code=0; node scripts/walk-mac.mjs scripts/walk/flows/account-sign-in.flow --app src-tauri/target/debug/draggy-win --out ../shots || code=$?
           { for home in "$TMPDIR"draggy-walk-*/; do find "$home"Draggy/{claude,codex} -maxdepth 4 -ls; find "$home"Draggy/{claude,codex} -type f \( -name claude -o -name 'codex-app-server*' \) -exec xattr -l {} \; -exec codesign -dv {} \; -exec file {} \; ; done; ls -lad /private/tmp/draggy-*; ps -eo pid,args | grep -E '/(claude|codex)/bin/' | grep -v grep; } 2>&1 | tee ../shots/after.txt
           exit $code
+      - name: Tests of the accounts
+        if: "!cancelled()"
+        working-directory: app/src-tauri
+        run: cargo test -q account
       - uses: actions/upload-artifact@v7
         if: always()
         with:
