@@ -172,7 +172,8 @@ export default function AppShell({
   const t = useTranslator(settings.language);
   setUiLanguage(settings.language);
 
-  const [returning] = useState(returningTo);
+  const workspaces = useWorkspaces();
+  const [returning] = useState(() => returningTo(workspaces.activeId));
   const [selectedChatId, setSelectedChatId] = useState<string | null>(returning?.chatId ?? null);
   /** Why the last typed agent command was not sent. Cleared by the next send. */
   const [agentErrors, setAgentErrors] = useState<string[]>([]);
@@ -236,7 +237,6 @@ export default function AppShell({
   const [coreRuntime] = useState(() => settings.agentRuntime === "core" && Boolean(window.draggy?.agent));
   const store = useSessions(coreRuntime ? "core" : "web");
   useRecheckOnline();
-  const workspaces = useWorkspaces();
 
   const [mode, setMode] = useState<AppMode>(() =>
     initialMode(localStorage.getItem(MODE_KEY), localStorage.getItem(ACTIVE_WORKSPACE_KEY)),
@@ -804,8 +804,13 @@ export default function AppShell({
 
   const blankChatId = `blank-${active.id}`;
 
+  // A chat of another project would get the messages typed here without being on screen.
+  // Until the list of projects is read, `active` only stands in for the one that opens.
+  const selected = store.sessions.find((session) => session.id === selectedChatId);
+  const elsewhere = selected !== undefined && ![active.id, workspaces.activeId].includes(workspaceIdOf(selected));
+
   const currentChatId = store.hydrated
-    ? (selectedChatId ?? visibleSessions[0]?.id ?? blankChatId)
+    ? ((elsewhere ? null : selectedChatId) ?? visibleSessions[0]?.id ?? blankChatId)
     : selectedChatId;
 
   /** Calls `send` with the agent a typed line runs, or shows why that agent cannot run. */
@@ -1085,6 +1090,7 @@ export default function AppShell({
   const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>(returning?.docks ?? {});
   useEffect(() =>
     providePlace(() => ({
+      workspaceId: workspaces.activeId,
       chatId: currentChatId,
       // Talk opens the microphone by itself, which nobody asked for after a reload.
       view: viewMode === "talk" ? "chat" : viewMode,
