@@ -80,6 +80,11 @@ jobs:
         run: |
           code=0; node scripts/walk-mac.mjs scripts/walk/flows/account-sign-in.flow --app src-tauri/target/debug/draggy-win --out ../shots || code=$?
           { for home in "$TMPDIR"draggy-walk-*/; do find "$home"Draggy/{claude,codex} -maxdepth 4 -ls; find "$home"Draggy/{claude,codex} -type f \( -name claude -o -name 'codex-app-server*' \) -exec xattr -l {} \; -exec codesign -dv {} \; -exec file {} \; ; done; ls -lad /private/tmp/draggy-*; ps -eo pid,args | grep -E '/(claude|codex)/bin/' | grep -v grep; } 2>&1 | tee ../shots/after.txt
+          { echo "== a made-up keychain entry, with a private home folder as the app gives the sign-in"
+            other="$(mktemp -d)"; HOME="$other" security add-generic-password -a nobody -s draggy-probe -w made-up; echo "stored: $?"
+            HOME="$other" security find-generic-password -s draggy-probe >/dev/null; echo "found with the private home: $?"
+            security find-generic-password -s draggy-probe >/dev/null; echo "found with the normal home: $?"
+          } 2>&1 | tee -a ../shots/after.txt
           exit $code
       - name: Tests of the accounts
         if: "!cancelled()"
