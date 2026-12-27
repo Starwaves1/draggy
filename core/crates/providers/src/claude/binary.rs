@@ -698,6 +698,7 @@ mod tests {
         let sha = sha256_hex(&bytes);
         let windows = format!("{}/claude.exe", install_dir(APP));
         let mut fs = MemFs::default();
+        fs.make_dir(&install_dir(APP));
         fs.write_file(&windows, b"for windows");
         assert_eq!(installed_binary(APP, "darwin", &fs), None);
         assert_eq!(previous_binary(APP, "darwin", &fs), None);
