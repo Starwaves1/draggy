@@ -1,27 +1,31 @@
-name: Mac try
+name: Try check on Intel
 
-# Builds the Apple silicon app from a mac-try-<n> branch, for a person to open and try. It publishes nothing.
+# The commit of mac-try-2 built for Intel, only to run the check of the first start where no Apple silicon Mac is free.
+# Otherwise as it was: builds the Apple silicon app from a mac-try-<n> branch, for a person to open and try. It publishes nothing.
 # The app is "Draggy Try" (com.draggy.try) with a data folder of its own, so it runs beside an installed Draggy.
 on:
   push:
-    branches: [mac-try-*]
+    branches: [try-intel-*]
 
 permissions:
   contents: read
 
 concurrency:
-  group: mac-try-${{ github.ref }}
+  group: ${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   app:
-    name: Apple silicon app
+    name: Intel app
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.package.outputs.sha256 }}
     # An Intel Mac is usually free at once, where the wait for an Apple silicon one often ends in a cancelled job. It
     # builds the arm64 app but cannot start it.
     runs-on: macos-15-intel
     timeout-minutes: 90
     env:
-      TARGET: aarch64-apple-darwin
+      TARGET: x86_64-apple-darwin
     defaults:
       run:
         working-directory: app
@@ -67,7 +71,7 @@ jobs:
       # app an update, and no feed ever names it, so no installed app is offered this one.
       - name: Set the version
         run: |
-          n="${GITHUB_REF_NAME#mac-try-}"
+          n=2
           case "$n" in "" | *[!0-9]*) echo "::error::the branch must be mac-try-<number>"; exit 1 ;; esac
           npm version "3.1.0-try.$n" --no-git-tag-version --allow-same-version
           node scripts/cargo-version.mjs "3.1.0-try.$n"
@@ -90,6 +94,7 @@ jobs:
         run: npx tauri build --no-sign --target "$TARGET" --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
 
       - name: Sign ad hoc and package
+        id: package
         run: |
           app="src-tauri/target/$TARGET/release/bundle/macos/Draggy Try.app"
           launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
@@ -102,9 +107,10 @@ jobs:
           codesign -d --entitlements - --xml "$launcher" | plutil -convert json -o - - | grep -qF '"com.apple.security.virtualization":true' \
             || { echo "::error::the sandbox launcher lacks the virtualization entitlement"; exit 1; }
           mkdir -p dist-tauri
-          zip="dist-tauri/Draggy-Try-$VERSION-macos-arm64.zip"
+          zip="dist-tauri/Draggy-Try-$VERSION-macos-x64.zip"
           ditto -c -k --keepParent "$app" "$zip"
           echo "ZIP=$zip" >> "$GITHUB_ENV"
+          echo "sha256=$(shasum -a 256 "$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Check the app in the download
         run: |
@@ -112,15 +118,44 @@ jobs:
           app="$RUNNER_TEMP/unzipped/Draggy Try.app"
           codesign --verify --deep --strict "$app"
           for bin in "$app"/Contents/MacOS/* "$app/Contents/Resources/node/node" "$app/Contents/Resources/sandbox/draggy-sandbox"; do
-            [ "$(lipo -archs "$bin")" = arm64 ] || { echo "::error::$bin is not arm64"; exit 1; }
+            [ "$(lipo -archs "$bin")" = x86_64 ] || { echo "::error::$bin is not x86_64"; exit 1; }
           done
           [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = com.draggy.try ] \
             || { echo "::error::the app has the installed Draggy's identifier"; exit 1; }
 
       # The app is one zip already, so it is uploaded as it is and unpacks in one step.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: app/${{ env.ZIP }}
           archive: false
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
+
+  check:
+    name: First start
+    needs: app
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARTIFACT: ${{ needs.app.outputs.artifact }}
+      SHA256: ${{ needs.app.outputs.sha256 }}
+      ZIP_NAME: Draggy-Try-3.1.0-try.2-macos-x64.zip
+      RELEASED: b-20
+      RELEASED_FILE: Draggy-3.0.20-macos-universal.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash probe.sh
+      - run: node check/check.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: try-intel
+          path: out
+          retention-days: 7
