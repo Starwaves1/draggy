@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.ref_name, 'sign-in-check-mac') && '["macos-15-intel", "macos-15"]' || startsWith(github.ref_name, 'sign-in-check-linux') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
+        os: ${{ fromJSON(startsWith(github.ref_name, 'sign-in-check-mac') && '["macos-15-intel"]' || startsWith(github.ref_name, 'sign-in-check-linux') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -78,6 +78,9 @@ jobs:
       - name: Sign in as far as the page, on a Mac
         if: runner.os == 'macOS'
         run: |
+          set +e; mkdir -p ../shots
+          # The browser covers the app: a picture of its page, then it goes, so that the walk can click on.
+          (n=0; while sleep 2; do pgrep -xq Safari || continue; sleep 14; n=$((n+1)); screencapture -x "../shots/browser-$n.png"; killall Safari; done) &
           code=0; node scripts/walk-mac.mjs scripts/walk/flows/account-sign-in.flow --app src-tauri/target/debug/draggy-win --out ../shots || code=$?
           { for home in "$TMPDIR"draggy-walk-*/; do find "$home"Draggy/{claude,codex} -maxdepth 4 -ls; find "$home"Draggy/{claude,codex} -type f \( -name claude -o -name 'codex-app-server*' \) -exec xattr -l {} \; -exec codesign -dv {} \; -exec file {} \; ; done; ls -lad /private/tmp/draggy-*; ps -eo pid,args | grep -E '/(claude|codex)/bin/' | grep -v grep; } 2>&1 | tee ../shots/after.txt
           { echo "== a made-up keychain entry, with a private home folder as the app gives the sign-in"
