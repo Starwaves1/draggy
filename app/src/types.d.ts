@@ -1281,6 +1281,8 @@ export interface QueuedMessage {
   agent?: AgentTurn;
   /** The paired device that queued this message, if any. */
   deviceId?: string;
+  /** It was queued with files in an earlier run, and they are still being read. */
+  filesUnread?: true;
 }
 
 export interface Message {
@@ -1633,10 +1635,11 @@ export interface ChatMetaPatch {
   plan?: PlanItem[] | null;
 }
 
-/** A queued message as the database keeps it. Attachments are not kept. */
+/** A queued message as the database keeps it. */
 export interface StoredQueueItem {
   id: string;
   content: string;
+  attachments?: Attachment[];
   typedText?: string;
   agent?: AgentTurn;
 }
