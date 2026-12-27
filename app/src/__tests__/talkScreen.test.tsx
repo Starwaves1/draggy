@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { translations } from "../translations";
+import { hearthHeat, isMicBlocked } from "../voice/talkHeat";
+import { emptyConversationView, type ConversationConfig, type ConversationHooks } from "../voice/conversation";
+import type { AppSettings } from "../types";
+
+/** Talk opens on arrival, carries the chat into the conversation, files turns back into it, and
+ * says plainly when the microphone is blocked. */
+
+const opened: { config: ConversationConfig; hooks: ConversationHooks }[] = [];
+let openResult: () => Promise<unknown> = () => new Promise(() => {});
+
+vi.mock("../llama", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../llama")>()),
+  listInstalledModels: async () => [],
+}));
+
+vi.mock("../voice/conversation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../voice/conversation")>()),
+  openConversation: (config: ConversationConfig, hooks: ConversationHooks) => {
+    opened.push({ config, hooks });
+    return openResult();
+  },
+}));
+
+const { default: TalkScreen } = await import("../TalkScreen");
+
+const t = (key: string) => translations.en[key] || key;
+const settings = { language: "en", voiceEngine: "system", webMode: "off" } as unknown as AppSettings;
+
+beforeEach(() => {
+  opened.length = 0;
+  openResult = () => new Promise(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("TalkScreen", () => {
+  it("starts on arrival with the chat so far", async () => {
+    const seed = [{ role: "user" as const, text: "Hello" }];
+    render(<TalkScreen settings={settings} seed={seed} onTurn={() => {}} onLeave={() => {}} />);
+    await act(async () => {});
+    expect(opened).toHaveLength(1);
+    expect(opened[0].config.history).toEqual(seed);
+  });
+
+  it("hands finished turns to the chat", async () => {
+    const onTurn = vi.fn();
+    render(<TalkScreen settings={settings} seed={[]} onTurn={onTurn} onLeave={() => {}} />);
+    await act(async () => {});
+    opened[0].hooks.onTurn?.({ id: 1, role: "assistant", text: "Hi" });
+    expect(onTurn).toHaveBeenCalledWith({ id: 1, role: "assistant", text: "Hi" });
+  });
+
+  it.each([
+    ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "micBlockedWindows", /Settings > Privacy & security/],
+    ["macOS", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "micBlockedMac", /System Settings > Privacy & Security/],
+    ["Linux", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", "micBlockedLinux", /sound settings/],
+  ])("names a blocked microphone and where %s allows it", async (_system, agent, key, place) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+    openResult = () => Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+    render(<TalkScreen settings={settings} seed={[]} onTurn={() => {}} onLeave={() => {}} />);
+    await act(async () => {});
+    expect(screen.getByRole("status").textContent).toBe(t("micBlocked"));
+    expect(screen.getByText(place).textContent).toBe(t(key));
+    expect(screen.getByText(t("retry"))).toBeTruthy();
+  });
+
+  it("leaves for the chat on Escape, even while preparing", async () => {
+    const onLeave = vi.fn();
+    render(<TalkScreen settings={settings} seed={[]} onTurn={() => {}} onLeave={onLeave} />);
+    await act(async () => {});
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onLeave).toHaveBeenCalledOnce();
+    expect(opened[0].config.signal?.aborted).toBe(true);
+  });
+});
+
+describe("a Talk that can no longer hear", () => {
+  async function talking(onLeave = () => {}) {
+    const stop = vi.fn();
+    openResult = async () => ({ stop });
+    render(<TalkScreen settings={settings} seed={[]} onTurn={() => {}} onLeave={onLeave} />);
+    await act(async () => {});
+    return stop;
+  }
+
+  it("says the microphone went away and offers to try again", async () => {
+    const stop = await talking();
+    act(() => opened[0].hooks.onMicLost?.());
+    expect(stop).toHaveBeenCalledOnce();
+    // What the closing conversation still reports is not shown over it.
+    act(() => opened[0].hooks.onView({ ...emptyConversationView(), stage: "idle" }));
+    expect(screen.getByText(t("micLost"))).toBeTruthy();
+    fireEvent.click(screen.getByText(t("retry")));
+    await act(async () => {});
+    expect(opened).toHaveLength(2);
+  });
+
+  it("says when it hears itself, but not while a key is held to talk", async () => {
+    await talking();
+    const show = (inputMode: "hands-free" | "push-to-talk") =>
+      act(() => opened[0].hooks.onView({ ...emptyConversationView(), stage: "live", hearsItself: true, inputMode }));
+    show("hands-free");
+    expect(screen.getByText(t("voiceHearsItself"))).toBeTruthy();
+    show("push-to-talk");
+    expect(screen.queryByText(t("voiceHearsItself"))).toBeNull();
+  });
+
+  it("ends when the window is closed", async () => {
+    let close = () => {};
+    window.draggy = { onWindowClosed: (callback: () => void) => ((close = callback), () => {}) } as unknown as typeof window.draggy;
+    try {
+      const onLeave = vi.fn();
+      const stop = await talking(onLeave);
+      act(() => close());
+      expect(stop).toHaveBeenCalledOnce();
+      expect(onLeave).toHaveBeenCalledOnce();
+    } finally {
+      delete (window as { draggy?: unknown }).draggy;
+    }
+  });
+});
+
+describe("hearthHeat", () => {
+  const live = { live: true, muted: false };
+
+  it("follows the microphone while listening", () => {
+    expect(hearthHeat({ ...live, activity: "listening" }, 0.1, 0)).toBeGreaterThan(
+      hearthHeat({ ...live, activity: "listening" }, 0, 0),
+    );
+  });
+
+  it("burns low while thinking and lower still when muted", () => {
+    const thinking = hearthHeat({ ...live, activity: "thinking" }, 0.5, 0);
+    const muted = hearthHeat({ live: true, muted: true, activity: "listening" }, 0.5, 0);
+    expect(thinking).toBeLessThan(0.2);
+    expect(muted).toBeLessThan(thinking);
+  });
+
+  it("stays between 0 and 1", () => {
+    for (const level of [0, 0.2, 1, 5]) {
+      const heat = hearthHeat({ ...live, activity: "listening" }, level, 0);
+      expect(heat).toBeGreaterThanOrEqual(0);
+      expect(heat).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe("isMicBlocked", () => {
+  it("tells a refused microphone from other failures", () => {
+    expect(isMicBlocked(new DOMException("x", "NotAllowedError"))).toBe(true);
+    expect(isMicBlocked(new Error("Permission denied by system"))).toBe(true);
+    expect(isMicBlocked(new Error("Model not found"))).toBe(false);
+    expect(isMicBlocked("nope")).toBe(false);
+  });
+});

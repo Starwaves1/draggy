@@ -1,0 +1,851 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { StatusDot } from "../ui/StatusDot";
+import { Spark } from "../ui/signature/Spark";
+import { Icon, type IconName } from "../ui/icons/Icon";
+import { Menu, type MenuEntry } from "../ui/Menu";
+import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
+import { ResizeHandle } from "../ui/ResizeHandle";
+import { ConfirmDialog } from "../settings/Controls";
+import { SessionViewMenu } from "./SessionViewMenu";
+import { IconButton } from "../ui/IconButton";
+import { ExportDialog, type ChatExportFormat, type ExportChoices } from "./ExportDialog";
+import { arrangeSessions, sortSessions, useSessionView } from "./sessionView";
+import { isDefault, workspaceLabel } from "../workspaces";
+import type { AppMode } from "./modes";
+import type { ChatSession, Workspace } from "../types";
+import { awaitsApproval } from "../agent/allSteps";
+import type { SettingsTab } from "../settings/pages";
+import { composing, keyLabel } from "../ui/shortcuts";
+
+// WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
+const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
+
+type ExportFormat = ChatExportFormat;
+/** The exports that are text, so they can go to the clipboard as well as to a file. */
+type CopyFormat = Exclude<ExportFormat, "pdf" | "recipe">;
+
+export interface SidebarProps {
+  mode: AppMode;
+  codeHome: boolean;
+  activeWorkspaceId: string;
+  projects: Workspace[];
+  runningSessionIds: string[];
+  sessions: ChatSession[];
+  currentChatId?: string | null;
+  t: (key: string) => string;
+  onSwitchMode: (next: AppMode) => void;
+  onNewChat: () => void;
+  onNewProject: () => void;
+  onSelectChat: (id: string) => void;
+  onDeleteChat: (e: React.MouseEvent, id: string) => void;
+  onRenameChat?: (id: string, newTitle: string) => void;
+  onPinChat?: (id: string) => void;
+  onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
+  onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
+  onImportSession?: () => void;
+  onViewTalk?: () => void;
+  onOpenSettings: (tab: SettingsTab) => void;
+  onSelectWorkspace: (id: string) => void;
+  onRemoveWorkspace: (id: string) => void;
+  /** Starts a task in a git worktree of the project. */
+  onNewTask?: (id: string) => void;
+  open: boolean;
+  /** Settings lies over the sidebar, so nothing in it can be reached. */
+  covered?: boolean;
+  onToggleOpen: () => void;
+  onOpenPalette?: () => void;
+  className?: string;
+}
+
+const MIN_SIDEBAR_WIDTH = 220;
+const MAX_SIDEBAR_WIDTH = 360;
+const DEFAULT_SIDEBAR_WIDTH = 264;
+
+function NavRow({
+  icon,
+  label,
+  shortcut,
+  badge,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  shortcut?: string;
+  /** A small tag after the label, with a longer explanation on hover. */
+  badge?: { text: string; title: string };
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+    >
+      <span className="flex items-center gap-2.5 min-w-0">
+        <Icon name={icon} size={16} className="shrink-0 text-text-secondary" />
+        <span className="truncate">{label}</span>
+        {badge && (
+          <>
+            <span
+              aria-hidden="true"
+              title={badge.title}
+              className="shrink-0 rounded-pill px-1.5 text-[0.625rem] font-medium leading-4 text-text-tertiary shadow-[inset_0_0_0_1px_var(--rule-control)]"
+            >
+              {badge.text}
+            </span>
+            <span className="sr-only">{badge.title}</span>
+          </>
+        )}
+      </span>
+      {shortcut && <span className="text-[0.6875rem] text-text-tertiary shrink-0">{shortcut}</span>}
+    </button>
+  );
+}
+
+// Session navigation sidebar hosting mode switcher, project/time grouping and settings.
+export function Sidebar({
+  mode,
+  codeHome,
+  activeWorkspaceId,
+  projects,
+  runningSessionIds,
+  sessions,
+  currentChatId,
+  t,
+  onSwitchMode,
+  onNewChat,
+  onNewProject,
+  onSelectChat,
+  onDeleteChat,
+  onRenameChat,
+  onPinChat,
+  onExportChat,
+  onCopyChat,
+  onImportSession,
+  onViewTalk,
+  onOpenSettings,
+  onSelectWorkspace,
+  onRemoveWorkspace,
+  onNewTask,
+  open,
+  covered = false,
+  onOpenPalette,
+  className = "",
+}: SidebarProps) {
+  const [width, setWidth] = useState<number>(() => {
+    const saved = localStorage.getItem("draggy_sidebar_width");
+    const num = saved ? Number(saved) : DEFAULT_SIDEBAR_WIDTH;
+    return isNaN(num) ? DEFAULT_SIDEBAR_WIDTH : Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, num));
+  });
+
+  const view = useSessionView(mode);
+  const [newGroupFor, setNewGroupFor] = useState<string | null>(null);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [editingChatId, setEditingChatId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  // Escape unmounts the field, and the blur that follows must not save what was cancelled.
+  const renameCancelled = useRef(false);
+  /** The row that takes the focus once the field, dialog, chat or group that had it is gone. */
+  const nextRow = useRef<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportFor, setExportFor] = useState<string | null>(null);
+  const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<{ id: string; name: string } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const focusRow = (id: string) => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])];
+    (rows.find((node) => node.dataset.sessionRow === id) ?? listRef.current?.querySelector("button"))?.focus();
+  };
+
+  useEffect(() => {
+    if (editingChatId) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [editingChatId]);
+
+  // After every render, since a closing dialog first gives the focus back to a button that may be gone.
+  useEffect(() => {
+    if (nextRow.current === null || editingChatId) return;
+    focusRow(nextRow.current);
+    nextRow.current = null;
+  });
+
+  const resizeTo = useCallback((next: number) => {
+    setWidth(next);
+    localStorage.setItem("draggy_sidebar_width", String(next));
+  }, []);
+
+  const handleStartResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = width;
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const delta = moveEvent.clientX - startX;
+        const nextWidth = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, startWidth + delta));
+        resizeTo(nextWidth);
+      };
+
+      const onMouseUp = () => {
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseup", onMouseUp);
+      };
+
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onMouseUp);
+    },
+    [width, resizeTo],
+  );
+
+  const toggleProject = (projectId: string) => {
+    setCollapsedProjects((prev) => ({
+      ...prev,
+      [projectId]: !prev[projectId],
+    }));
+  };
+
+  const filteredSessions = sessions;
+
+  const codeSessionsByProject = useMemo(() => {
+    const map = new Map<string, ChatSession[]>();
+    for (const project of projects) {
+      map.set(project.id, []);
+    }
+    for (const session of filteredSessions) {
+      const wsId = session.workspaceId || projects[0]?.id;
+      if (wsId && map.has(wsId)) {
+        map.get(wsId)!.push(session);
+      }
+    }
+    for (const [id, list] of map) map.set(id, sortSessions(list, view.sortBy));
+    return map;
+  }, [projects, filteredSessions, view.sortBy]);
+
+  const sections = useMemo(
+    () =>
+      view.groupBy !== "folder"
+        ? arrangeSessions({
+            sessions: filteredSessions,
+            groupBy: view.groupBy,
+            sortBy: view.sortBy,
+            groups: view.groups,
+            assignments: view.assignments,
+            runningIds: runningSessionIds,
+            t,
+          })
+        : null,
+    [view.groupBy, view.sortBy, view.groups, view.assignments, filteredSessions, runningSessionIds, t],
+  );
+
+  const viewMenu = (
+    <span className="inline-flex items-center">
+      {onImportSession && <IconButton name="file-arrow-up" label={t("importSession")} size="sm" onClick={onImportSession} />}
+      <SessionViewMenu
+        groupBy={view.groupBy}
+        sortBy={view.sortBy}
+        onGroupBy={view.setGroupBy}
+        onSortBy={view.setSortBy}
+        byFolder={mode === "code"}
+        t={t}
+      />
+    </span>
+  );
+
+  const saveRename = (id: string) => {
+    if (renameCancelled.current) {
+      renameCancelled.current = false;
+      return;
+    }
+    const trimmed = renameDraft.trim();
+    if (trimmed && onRenameChat) {
+      onRenameChat(id, trimmed);
+    }
+    setEditingChatId(null);
+  };
+
+  const needsApprovalOf = (session: ChatSession) =>
+    session.messages?.some((m) => awaitsApproval(m.steps));
+
+  // Rows in the order they show, for arrow keys and the one row Tab lands on.
+  const visibleIds =
+    sections
+      ? sections.flatMap((section) => section.sessions.map((s) => s.id))
+      : projects.flatMap((project) =>
+          collapsedProjects[project.id] ? [] : (codeSessionsByProject.get(project.id) ?? []).map((s) => s.id),
+        );
+  const tabStop = [focusedId, currentChatId].find((id) => id && visibleIds.includes(id)) ?? visibleIds[0];
+
+  const moveFocus = (from: string, step: number | "first" | "last") => {
+    const index = visibleIds.indexOf(from);
+    const next =
+      step === "first" ? 0 : step === "last" ? visibleIds.length - 1 : Math.min(visibleIds.length - 1, Math.max(0, index + step));
+    const id = visibleIds[next];
+    if (!id) return;
+    setFocusedId(id);
+    focusRow(id);
+  };
+
+  const startRename = (session: ChatSession) => {
+    renameCancelled.current = false;
+    setEditingChatId(session.id);
+    setRenameDraft(session.title || "");
+  };
+
+  const rowKeys = (session: ChatSession) => (e: React.KeyboardEvent) => {
+    const moves: Record<string, number | "first" | "last"> = {
+      ArrowDown: 1,
+      ArrowUp: -1,
+      Home: "first",
+      End: "last",
+    };
+    if (e.key in moves) moveFocus(session.id, moves[e.key]);
+    else if (e.key === "F2" && onRenameChat) startRename(session);
+    else if (e.key === "Delete") setConfirmDeleteId(session.id);
+    else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) setMenuFor(session.id);
+    else return;
+    e.preventDefault();
+  };
+
+  const renderSessionRow = (session: ChatSession) => {
+    const isSelected = session.id === currentChatId;
+    const isRunning = runningSessionIds.includes(session.id);
+    const needsApproval = needsApprovalOf(session);
+    const isUnread = Boolean(session.unread);
+    const isEditing = editingChatId === session.id;
+    const status = needsApproval ? t("approvalNeeded") : isRunning ? t("working") : isUnread ? t("unread") : null;
+
+    const items: MenuEntry[] = [
+      ...(onRenameChat
+        ? [
+            {
+              id: "rename",
+              label: t("rename"),
+              icon: <Icon name="pencil-simple" size={16} />,
+              shortcut: "F2",
+              onSelect: () => startRename(session),
+            },
+          ]
+        : []),
+      ...(onPinChat
+        ? [
+            {
+              id: "pin",
+              label: session.pinned ? t("unpinSession") : t("pinSession"),
+              icon: <Icon name="push-pin" size={16} />,
+              onSelect: () => onPinChat(session.id),
+            },
+          ]
+        : []),
+      ...(onExportChat
+        ? [{ id: "export", label: t("exportEllipsis"), icon: <Icon name="download-simple" size={16} />, onSelect: () => setExportFor(session.id) }]
+        : []),
+      {
+        id: "move-to-group",
+        label: t("moveToGroupEllipsis"),
+        icon: <Icon name="folder-simple" size={16} />,
+        onSelect: () => setMoveFor(session.id),
+      },
+      { type: "separator", id: "sep" },
+      {
+        id: "delete",
+        label: t("delete"),
+        icon: <Icon name="trash" size={16} />,
+        shortcut: keyLabel("Del"),
+        danger: true,
+        onSelect: () => setConfirmDeleteId(session.id),
+      },
+    ];
+
+    return (
+      <div
+        key={session.id}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenuFor(session.id);
+        }}
+        className={`group relative flex items-center h-8 rounded-sm text-[0.8125rem] select-none transition-colors duration-120 ${
+          isSelected ? "bg-surface-raised text-text-primary" : "text-text-primary hover: hover:bg-surface-raised/60"
+        }`}
+      >
+        {isEditing ? (
+          <input
+            ref={renameInputRef}
+            value={renameDraft}
+            aria-label={t("rename")}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (composing(e)) return;
+              if (e.key !== "Enter" && e.key !== "Escape") return;
+              // The focus moves to the row during this press, and Enter would then click it.
+              e.preventDefault();
+              nextRow.current = session.id;
+              if (e.key === "Enter") saveRename(session.id);
+              else {
+                renameCancelled.current = true;
+                setEditingChatId(null);
+              }
+            }}
+            onBlur={() => saveRename(session.id)}
+            className="flex-1 min-w-0 mx-1.5 bg-surface-base border border-rule-control rounded-xs px-1 text-xs text-text-primary outline-none"
+          />
+        ) : (
+          <button
+            type="button"
+            data-session-row={session.id}
+            tabIndex={session.id === tabStop ? 0 : -1}
+            aria-current={isSelected ? "page" : undefined}
+            onClick={() => onSelectChat(session.id)}
+            onFocus={() => setFocusedId(session.id)}
+            onKeyDown={rowKeys(session)}
+            className="flex-1 min-w-0 h-full flex items-center ps-2.5 pe-1 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+          >
+            <span
+              className="w-3.5 h-3.5 me-2 shrink-0 flex items-center justify-center"
+              title={status ?? undefined}
+              role={status ? "img" : undefined}
+              aria-label={status ?? undefined}
+            >
+              {needsApproval ? (
+                <StatusDot status="warn" />
+              ) : isRunning ? (
+                <Spark />
+              ) : isUnread ? (
+                <span className="w-2 h-2 rounded-full border border-text-secondary" />
+              ) : null}
+            </span>
+            <span className="truncate flex-1 min-w-0">{session.title || t("newDiscussion")}</span>
+          </button>
+        )}
+
+        <Menu
+          label={t("sessionActions")}
+          align="end"
+          fitWindow
+          items={items}
+          open={menuFor === session.id}
+          onOpenChange={(next) => setMenuFor(next ? session.id : null)}
+          trigger={(props) => (
+            <button
+              {...props}
+              type="button"
+              tabIndex={-1}
+              onKeyDown={rowKeys(session)}
+              aria-label={t("sessionActions")}
+              title={t("sessionActions")}
+              className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              }`}
+            >
+              <Icon name="dots-three" size={14} />
+            </button>
+          )}
+        />
+      </div>
+    );
+  };
+
+  const deleteChat = (e: React.MouseEvent, id: string) => {
+    const index = visibleIds.indexOf(id);
+    nextRow.current = visibleIds[index + 1] ?? visibleIds[index - 1] ?? "";
+    onDeleteChat(e, id);
+  };
+
+  const removeGroup = (id: string) => {
+    nextRow.current = sections?.find((section) => section.customId === id)?.sessions[0]?.id ?? tabStop ?? "";
+    view.removeGroup(id);
+  };
+
+  const closeNewGroup = () => {
+    nextRow.current = newGroupFor;
+    setNewGroupFor(null);
+  };
+
+  const createGroup = () => {
+    const name = newGroupName.trim();
+    if (name && newGroupFor) view.assign(newGroupFor, view.addGroup(name));
+    closeNewGroup();
+  };
+
+  const confirmDelete = sessions.find((s) => s.id === confirmDeleteId);
+
+  return (
+    <>
+      <aside
+        data-region="sidebar"
+        style={{ width: open ? `${width}px` : "0px" }}
+        // Closed or under Settings, it leaves the tab order and the accessibility tree as well as the screen.
+        inert={!open || covered}
+        className={`relative h-full flex flex-col flex-shrink-0 border-rule bg-surface-canvas transition-[width] duration-240 ease-out motion-reduce:transition-none overflow-hidden z-20 ${
+          open ? "border-e" : "pointer-events-none"
+        } ${className}`}
+      >
+        <div style={{ width: `${width}px`, "--sidebar-width": `${width}px` } as React.CSSProperties} className="h-full flex flex-col min-w-0">
+          {/* Mode switch, then flat navigation rows */}
+          <div className="px-3 pt-3 pb-1 space-y-2 shrink-0">
+            <SegmentedControl
+              fill
+              options={[
+                {
+                  value: "chat",
+                  label: t("chatMode"),
+                  icon: <Icon name="chat-circle" size={14} />,
+                },
+                {
+                  value: "code",
+                  label: t("codeMode"),
+                  icon: <Icon name="code" size={14} />,
+                },
+              ]}
+              value={mode}
+              onChange={(v) => onSwitchMode(v as AppMode)}
+            />
+
+            <div className="space-y-0.5">
+              <NavRow
+                icon="plus"
+                label={mode === "code" ? (codeHome ? t("newProject") : t("newSession")) : t("newDiscussion")}
+                shortcut={keyLabel("Mod+N")}
+                onClick={mode === "code" && codeHome ? onNewProject : onNewChat}
+              />
+              {onOpenPalette && <NavRow icon="magnifying-glass" label={t("search")} shortcut={keyLabel("Mod+K")} onClick={onOpenPalette} />}
+              {mode === "chat" && onViewTalk && <NavRow icon="waveform" label={t("talk")} badge={{ text: t("wipShort"), title: t("workInProgress") }} onClick={onViewTalk} />}
+            </div>
+          </div>
+
+          {/* Sessions list area */}
+          <div ref={listRef} className="flex-1 overflow-y-auto px-2 py-2 space-y-3 min-h-0">
+            {sections ? (
+              <>
+                {sections.length === 0 && <div className="flex justify-end">{viewMenu}</div>}
+                {sections.map((section, index) => (
+                  <div key={section.id} className="space-y-1">
+                    {(section.label || index === 0) && (
+                      <div className="group flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
+                        <span className="flex-1 min-w-0 truncate">{section.label}</span>
+                        {index === 0 && viewMenu}
+                        {section.customId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              // An empty group is quickly made again, so only one that holds chats asks first.
+                              section.sessions.length ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
+                            }
+                            title={t("deleteGroup")}
+                            aria-label={`${t("deleteGroup")} ${section.label}`}
+                            className="grid size-6 place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
+                          >
+                            <Icon name="x" size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {section.sessions.length === 0 ? (
+                      <div className="px-2 py-1 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>
+                    ) : (
+                      section.sessions.map(renderSessionRow)
+                    )}
+                  </div>
+                ))}
+                {sessions.length === 0 &&
+                  (mode === "chat" ? (
+                    <div className="p-4 text-center text-xs text-text-secondary space-y-2">
+                      <p>{t("noSessionsYet")}</p>
+                      <button
+                        onClick={onNewChat}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-text-primary hover:underline cursor-pointer"
+                      >
+                        <Icon name="plus" size={12} />
+                        <span>{t("newDiscussion")}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="p-4 text-center text-xs text-text-secondary">{t("noSessionsYet")}</p>
+                  ))}
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
+                  <span className="flex-1 min-w-0 truncate">{t("projects")}</span>
+                  {viewMenu}
+                </div>
+                {projects.map((project) => {
+                  const projectSessions = codeSessionsByProject.get(project.id) || [];
+                  const isCollapsed = collapsedProjects[project.id];
+
+                  return (
+                    <div key={project.id} className="space-y-1">
+                      <div
+                        className={`group flex items-center justify-between h-7 rounded-sm text-xs font-semibold hover:text-text-primary hover:bg-surface-raised/40 select-none ${
+                          project.id === activeWorkspaceId ? "text-text-primary" : "text-text-secondary"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={!isCollapsed}
+                          onClick={() => toggleProject(project.id)}
+                          className="flex-1 h-full flex items-center gap-1.5 min-w-0 px-1.5 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                        >
+                          <Icon
+                            name={isCollapsed ? "caret-right" : "caret-down"}
+                            size={12}
+                            className="text-text-tertiary shrink-0"
+                          />
+                          <Icon name="folder-simple" size={14} className="shrink-0" />
+                          <span className="truncate">{workspaceLabel(project, t)}</span>
+                        </button>
+
+                        <div className="flex items-center gap-1 pe-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectWorkspace(project.id);
+                              onNewChat();
+                            }}
+                            title={t("newSessionInProject")}
+                            aria-label={t("newSessionInProject")}
+                            className="p-1 hover:text-text-primary"
+                          >
+                            <Icon name="plus" size={12} />
+                          </button>
+                          {!isDefault(project) && (
+                            <Menu
+                              label={t("projectActions")}
+                              align="end"
+                              items={[
+                                {
+                                  id: "new",
+                                  label: t("newSessionInProject"),
+                                  icon: <Icon name="plus" size={16} />,
+                                  onSelect: () => {
+                                    onSelectWorkspace(project.id);
+                                    onNewChat();
+                                  },
+                                },
+                                ...(onNewTask && project.rootPath && !project.settings.worktree
+                                  ? [
+                                      {
+                                        id: "task",
+                                        label: t("newTaskWorktree"),
+                                        icon: <Icon name="git-branch" size={16} />,
+                                        onSelect: () => onNewTask(project.id),
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  id: "settings",
+                                  label: t("projectSettings"),
+                                  icon: <Icon name="gear-six" size={16} />,
+                                  onSelect: () => {
+                                    onSelectWorkspace(project.id);
+                                    onOpenSettings("projects");
+                                  },
+                                },
+                                { type: "separator", id: "sep" },
+                                {
+                                  id: "remove",
+                                  label: t("removeProject"),
+                                  icon: <Icon name="x" size={16} />,
+                                  danger: true,
+                                  onSelect: () => onRemoveWorkspace(project.id),
+                                },
+                              ]}
+                              trigger={(props) => (
+                                <button
+                                  {...props}
+                                  type="button"
+                                  title={t("projectActions")}
+                                  aria-label={t("projectActions")}
+                                  className="p-1 hover:text-text-primary cursor-pointer"
+                                >
+                                  <Icon name="dots-three" size={12} />
+                                </button>
+                              )}
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      {!isCollapsed && (
+                        <div className="ps-3 space-y-0.5 border-s border-rule ms-2">
+                          {projectSessions.length === 0 ? (
+                            <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>
+                          ) : (
+                            projectSessions.map(renderSessionRow)
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+
+          {/* Footer: Settings */}
+          <div className="p-2 border-t border-rule space-y-1 shrink-0 bg-surface-canvas">
+            {/* Settings Row */}
+            <button
+              onClick={() => onOpenSettings("general")}
+              aria-label={t("settings")}
+              title={`${t("settings")} (${keyLabel("Mod+,")})`}
+              className="w-full flex items-center justify-between p-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5">
+                <Icon name="gear-six" size={16} className="text-text-secondary" />
+                <span>{t("settings")}</span>
+              </div>
+              <span className="text-[0.6875rem] text-text-tertiary">{keyLabel("Mod+,")}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Resize Handle */}
+        {open && (
+          <ResizeHandle
+            label={t("resizePane")}
+            width={width}
+            min={MIN_SIDEBAR_WIDTH}
+            max={MAX_SIDEBAR_WIDTH}
+            side="end"
+            onResize={resizeTo}
+            onMouseDown={handleStartResize}
+            className="absolute end-0 top-0 bottom-0 w-1 z-30"
+          />
+        )}
+      </aside>
+      <Dialog
+        open={Boolean(confirmDelete)}
+        onClose={() => setConfirmDeleteId(null)}
+        title={t("deleteSessionTitle")}
+        description={t("deleteSessionBody").replace("{title}", confirmDelete?.title || t("newDiscussion"))}
+        closeLabel={t("closeDialog")}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmDeleteId(null)} data-autofocus>
+              {t("cancel")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={(e) => {
+                if (confirmDelete) deleteChat(e, confirmDelete.id);
+                setConfirmDeleteId(null);
+              }}
+            >
+              {t("delete")}
+            </Button>
+          </>
+        }
+      />
+      {deletingGroup && (
+        <ConfirmDialog
+          title={t("deleteServerTitle").replace("{name}", () => deletingGroup.name)}
+          body={t("deleteGroupBody")}
+          confirmLabel={t("delete")}
+          cancelLabel={t("cancel")}
+          onCancel={() => setDeletingGroup(null)}
+          onConfirm={() => {
+            removeGroup(deletingGroup.id);
+            setDeletingGroup(null);
+          }}
+        />
+      )}
+      {onExportChat && (
+        <ExportDialog
+          open={exportFor !== null}
+          onClose={() => setExportFor(null)}
+          t={t}
+          pdf={PDF_EXPORT}
+          onExport={(format, choices) => exportFor && onExportChat(exportFor, format, choices)}
+          onCopy={onCopyChat ? (format, choices) => exportFor && onCopyChat(exportFor, format, choices) : undefined}
+        />
+      )}
+      <Dialog
+        open={moveFor !== null}
+        onClose={() => setMoveFor(null)}
+        title={t("moveToGroup")}
+        closeLabel={t("closeDialog")}
+        width={320}
+        actions={
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setNewGroupName("");
+              setNewGroupFor(moveFor);
+              setMoveFor(null);
+            }}
+          >
+            {t("newGroup")}
+          </Button>
+        }
+      >
+        {view.groups.length === 0 ? (
+          <p className="text-[0.8125rem] text-text-secondary">{t("noGroupsYet")}</p>
+        ) : (
+          <div role="group" aria-label={t("moveToGroup")} className="flex flex-col gap-0.5">
+            {view.groups.map((group) => {
+              const current = moveFor !== null && view.assignments[moveFor] === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-pressed={current}
+                  onClick={() => {
+                    if (moveFor) view.assign(moveFor, current ? null : group.id);
+                    nextRow.current = moveFor;
+                    setMoveFor(null);
+                  }}
+                  className="flex items-center gap-2 h-8 px-2 rounded-sm text-start text-[0.8125rem] text-text-primary hover:bg-surface-raised cursor-pointer"
+                >
+                  <span className="flex-1 min-w-0 truncate">{group.name}</span>
+                  {current && <Icon name="check" size={14} />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Dialog>
+      <Dialog
+        open={newGroupFor !== null}
+        onClose={closeNewGroup}
+        title={t("newGroup")}
+        closeLabel={t("closeDialog")}
+        width={380}
+        actions={
+          <>
+            <Button variant="secondary" onClick={closeNewGroup}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={createGroup} disabled={!newGroupName.trim()}>
+              {t("save")}
+            </Button>
+          </>
+        }
+      >
+        <input
+          data-autofocus
+          value={newGroupName}
+          aria-label={t("groupName")}
+          placeholder={t("groupName")}
+          onChange={(e) => setNewGroupName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || composing(e)) return;
+            // The focus moves to a row during this press, and Enter would then click it.
+            e.preventDefault();
+            createGroup();
+          }}
+          className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
+        />
+      </Dialog>
+    </>
+  );
+}
+export default Sidebar;

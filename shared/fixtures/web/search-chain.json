@@ -1,0 +1,166 @@
+{
+  "area": "web",
+  "description": "The engine order before health ranking. A chosen engine goes first and the others keep their order. Empty, unknown and retired choices (the Brave Search API and SearXNG) mean the automatic order.",
+  "cases": [
+    {
+      "name": "default",
+      "input": {
+        "config": {}
+      },
+      "expected": [
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "empty provider name means auto",
+      "input": {
+        "config": {
+          "searchProvider": ""
+        }
+      },
+      "expected": [
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "unknown provider falls back to the automatic order",
+      "input": {
+        "config": {
+          "searchProvider": "altavista"
+        }
+      },
+      "expected": [
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "a retired brave API choice means auto",
+      "input": {
+        "config": {
+          "searchProvider": "brave"
+        }
+      },
+      "expected": [
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "a retired SearXNG choice means auto",
+      "input": {
+        "config": {
+          "searchProvider": "searxng"
+        }
+      },
+      "expected": [
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "an explicit startpage choice is tried first",
+      "input": {
+        "config": {
+          "searchProvider": "startpage"
+        }
+      },
+      "expected": [
+        "startpage",
+        "duckduckgo",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "an explicit duckduckgo-lite choice keeps the others as fallbacks",
+      "input": {
+        "config": {
+          "searchProvider": "duckduckgo-lite"
+        }
+      },
+      "expected": [
+        "duckduckgo-lite",
+        "duckduckgo",
+        "startpage",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "an explicit bing choice is tried first",
+      "input": {
+        "config": {
+          "searchProvider": "bing"
+        }
+      },
+      "expected": [
+        "bing",
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "mojeek"
+      ]
+    },
+    {
+      "name": "an explicit mojeek choice is tried first",
+      "input": {
+        "config": {
+          "searchProvider": "mojeek"
+        }
+      },
+      "expected": [
+        "mojeek",
+        "duckduckgo",
+        "startpage",
+        "duckduckgo-lite",
+        "brave-html",
+        "ecosia",
+        "yahoo",
+        "bing"
+      ]
+    }
+  ]
+}

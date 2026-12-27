@@ -1,0 +1,371 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
+import { Transcript } from "./chat/Transcript";
+import { Composer, type WorkContext } from "./chat/Composer";
+import { useChatSession } from "./chat/useChatSession";
+import { useToollessPlan } from "./chat/useToollessPlan";
+import { pickGreeting } from "./greetings";
+import TypedGreeting from "./TypedGreeting";
+import { copyText } from "./utils";
+import { translations } from "./translations";
+import { Icon } from "./ui";
+import type { SettingsTab } from "./settings/pages";
+import type { ContextMeasurement } from "./agent/agentLoop";
+import type { CompactOutcome } from "./agent/taskManager";
+import { escapeIsFree } from "./ui/overlays";
+import type {
+  AppSettings,
+  ApprovalAnswer,
+  Attachment,
+  ChatSession,
+  Message,
+  InstalledSkill,
+  PermissionMode,
+} from "./types";
+import { modHeld } from "./ui/shortcuts";
+
+const NO_SKILLS: InstalledSkill[] = [];
+
+interface ChatScreenProps {
+  model: string;
+  /** Why the last typed agent command was not sent; shown with the composer's own errors. */
+  agentErrors?: string[];
+  chat: ChatSession;
+  /** Messages to show until those of the chat are read. */
+  preview?: Message[];
+  onSendMessage: (content: string, attachments?: Attachment[]) => void;
+  onRegenerate: (index: number) => void;
+  onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
+  onEditMessage: (messageIndex: number, newContent: string) => void;
+  onFork?: (index: number) => void;
+  onRewind?: (index: number) => void;
+  onStopGeneration: () => void;
+  onContinueGeneration: () => void;
+  onSelectModel: (name: string) => void;
+  onCompare?: () => void;
+  onOpenSettings: (tab: SettingsTab) => void;
+  onNewChat: () => void;
+  surface: "chat" | "code";
+  skills?: InstalledSkill[];
+  settings: AppSettings;
+  onPatchSettings: (patch: Partial<AppSettings>) => void;
+  noLimits?: boolean;
+  imageReady?: boolean;
+  onNoLimits?: (on: boolean) => void;
+  permissionMode?: PermissionMode;
+  workContext?: WorkContext;
+  /** A line shown above the composer, such as an interrupted research run to resume. */
+  notice?: React.ReactNode;
+  /** Where Code goes back to from Plan only once the model can use tools again. */
+  planReturn?: PermissionMode;
+  onPermissionMode?: (mode: PermissionMode, planReturn?: PermissionMode) => void;
+  onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
+  onRevert?: (checkpointId: number) => Promise<boolean>;
+  onProjectMemory?: () => void;
+  onInitProject?: () => void;
+  onCompact?: () => Promise<CompactOutcome>;
+  onOpenUsage?: () => void;
+  unavailable?: string;
+  seedDraft?: string;
+  onSeedUsed?: () => void;
+  onMeasureContext?: (
+    draft: string,
+    attachments: Attachment[],
+    options: { signal: AbortSignal; allowLoad: boolean },
+  ) => Promise<ContextMeasurement | null>;
+}
+
+/* Chat view coordinating the message transcript, bottom prompt composer and drag drops. */
+export default function ChatScreen({
+  model,
+  agentErrors = [],
+  chat,
+  preview,
+  onSendMessage,
+  onRegenerate,
+  onSwitchVersion,
+  onEditMessage,
+  onFork,
+  onRewind,
+  onStopGeneration,
+  onContinueGeneration,
+  onSelectModel,
+  onCompare,
+  onOpenSettings,
+  onNewChat,
+  surface,
+  skills = NO_SKILLS,
+  settings,
+  onPatchSettings,
+  noLimits,
+  imageReady,
+  onNoLimits,
+  permissionMode,
+  planReturn,
+  onPermissionMode,
+  onApproval,
+  onRevert,
+  onProjectMemory,
+  onInitProject,
+  onCompact,
+  onOpenUsage,
+  onMeasureContext,
+  unavailable,
+  seedDraft,
+  onSeedUsed,
+  workContext,
+  notice,
+}: ChatScreenProps) {
+  const t = useCallback(
+    (key: string) =>
+      translations[settings.language]?.[key] || translations["en"][key] || key,
+    [settings.language],
+  );
+
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [toolbarWidth, setToolbarWidth] = useState(Infinity);
+
+  const session = useChatSession({
+    model,
+    chat,
+    surface,
+    settings,
+    skills,
+    seedDraft,
+    onSeedUsed,
+    onNewChat,
+    onOpenSettings,
+    onPatchSettings,
+    onMeasureContext,
+    onCompact,
+    onProjectMemory,
+    onInitProject,
+    t,
+  });
+
+  useToollessPlan({
+    active: surface === "code",
+    canUseTools: session.modelInfo ? !session.toolsUnavailable : undefined,
+    permissionMode,
+    planReturn,
+    onPermissionMode,
+  });
+
+  useEffect(() => {
+    const preload = (
+      SyntaxHighlighter as unknown as { preload?: () => Promise<unknown> }
+    ).preload;
+    if (!preload) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => preload());
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(preload, 2000);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  useEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setToolbarWidth(Math.round(entry.contentRect.width)));
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
+
+  const tightToolbar = toolbarWidth < 420;
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    // Crossing into a child fires dragleave too; only leaving the screen drops the outline.
+    if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    // The composer and the screen both listen; one drop must attach each file once.
+    e.stopPropagation();
+    setIsDragging(false);
+    const files = e.dataTransfer.files;
+    if (files && files.length > 0) {
+      await session.processFiles(Array.from(files));
+    }
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData.items;
+    let hasFiles = false;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind === "file") {
+        const file = items[i].getAsFile();
+        if (file) {
+          files.push(file);
+          hasFiles = true;
+        }
+      }
+    }
+    if (hasFiles) {
+      e.preventDefault();
+      await session.processFiles(files);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        // An open menu, image or settings page takes Escape first, even when its listener runs after this one.
+        if (chat.isGenerating && escapeIsFree(event)) onStopGeneration();
+        return;
+      }
+      if (!modHeld(event)) return;
+      const key = event.key.toLowerCase();
+      if (key === "n") {
+        event.preventDefault();
+        onNewChat();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [chat.isGenerating, onStopGeneration, onNewChat]);
+
+  const copyToClipboard = useCallback(async (text: string, idx: number) => {
+    if (!(await copyText(text))) return;
+    setCopiedIndex(idx);
+    setTimeout(() => setCopiedIndex(null), 2000);
+  }, []);
+
+  const greeting = useMemo(
+    () => pickGreeting(settings.language, chat.id),
+    [settings.language, chat.id],
+  );
+
+  const shownChat = useMemo(() => (chat.unloaded && preview ? { ...chat, messages: preview } : chat), [chat, preview]);
+  const isHome = chat.messages.length === 0 && !chat.unloaded;
+
+  const composer = (
+    <Composer
+      variant={isHome ? "home" : "dock"}
+      model={model}
+      chat={chat}
+      surface={surface}
+      settings={settings}
+      unavailable={unavailable}
+      input={session.input}
+      setInput={session.setInput}
+      attachedFiles={session.attachedFiles}
+      fileErrors={[...session.fileErrors, ...agentErrors]}
+      notice={session.notice}
+      micState={session.micState}
+      micAnalyser={session.micAnalyser}
+      micDetail={session.micDetail}
+      slashMatches={session.slashMatches}
+      expandCommands={session.expandCommands}
+      activeSlashIndex={session.activeSlashIndex}
+      modelInfo={session.modelInfo}
+      modelProvider={session.modelProvider}
+      thinkingUnavailable={session.thinkingUnavailable}
+      toolsUnavailable={session.toolsUnavailable}
+      permissionMode={permissionMode}
+      contextView={session.contextView}
+      compacting={session.compacting}
+      acceptAttribute={session.acceptAttribute}
+      tightToolbar={tightToolbar}
+      speechSupported={session.speechSupported}
+      t={t}
+      onSendMessage={onSendMessage}
+      onStopGeneration={onStopGeneration}
+      onSelectModel={onSelectModel}
+      onCompare={onCompare}
+      onOpenSettings={onOpenSettings}
+      onPatchSettings={onPatchSettings}
+      noLimits={noLimits}
+      imageReady={imageReady}
+      onNoLimits={onNoLimits}
+      onPermissionMode={onPermissionMode}
+      workContext={workContext}
+      onCompact={onCompact}
+      clearAttachments={session.clearAttachments}
+      onOpenUsage={onOpenUsage}
+      onProjectMemory={onProjectMemory}
+      removeFile={session.removeFile}
+      handleMicClick={session.handleMicClick}
+      runSlashCommand={session.runSlashCommand}
+      setSlashIndex={session.setSlashIndex}
+      setCaret={session.setCaret}
+      chipRanges={session.chipRanges}
+      onPaste={handlePaste}
+      onDrop={handleDrop}
+      processFiles={session.processFiles}
+      pickFiles={window.draggy?.video ? session.pickFiles : undefined}
+      setCompactLimit={session.setCompactLimit}
+    />
+  );
+
+  return (
+    <div
+      ref={toolbarRef}
+      data-chat-screen
+      className="w-full h-full flex flex-col bg-surface-canvas relative"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <AnimatePresence>
+        {isDragging && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-3 z-50 rounded-lg border border-dashed border-rule-strong bg-surface-base/80 flex items-center justify-center pointer-events-none"
+          >
+            <div className="flex flex-col items-center gap-2 text-text-secondary">
+              <Icon name="file-arrow-up" size={24} />
+              <p className="text-[0.9375rem] font-medium text-text-primary">{t("dropFiles")}</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {isHome ? (
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2">
+          <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 [@media(max-height:560px)]:mb-3 [@media(max-height:560px)]:text-[1.25rem] [@media(max-height:560px)]:leading-7 font-semibold tracking-[-0.01em] text-text-primary text-balance">
+            <TypedGreeting key={greeting} text={greeting} />
+          </h1>
+          {composer}
+        </div>
+      ) : (
+        <>
+            <Transcript
+              // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
+              key={chat.unloaded && !preview ? "unloaded" : "loaded"}
+              chat={shownChat}
+              copiedIndex={copiedIndex}
+              settings={settings}
+              onRegenerate={onRegenerate}
+              onResume={onContinueGeneration}
+              onSwitchVersion={onSwitchVersion}
+              onEditMessage={onEditMessage}
+              onFork={onFork}
+              onRewind={onRewind}
+              onApproval={onApproval}
+              onRevert={onRevert}
+              copyToClipboard={copyToClipboard}
+              t={t}
+            />
+          {notice && <div className="px-4">{notice}</div>}
+          {composer}
+        </>
+      )}
+    </div>
+  );
+}

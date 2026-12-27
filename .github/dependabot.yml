@@ -1,0 +1,37 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /app
+    labels: [dependencies]
+    schedule:
+      interval: weekly
+    # Only versions out for a week, so a hijacked release has time to be caught and pulled.
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    labels: [dependencies, ci]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      codeql-action:
+        patterns: ["github/codeql-action/*"]
+
+  - package-ecosystem: cargo
+    directories:
+      - /core
+      - /app/src-tauri
+      - /app/sandbox
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

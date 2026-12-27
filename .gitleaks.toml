@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known test fixtures"
+paths = [
+  '''src/__tests__/agentLoop.test.ts''',
+]

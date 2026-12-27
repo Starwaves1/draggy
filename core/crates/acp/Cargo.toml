@@ -1,0 +1,43 @@
+[package]
+name = "draggy-acp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "draggy"
+path = "src/main.rs"
+
+[dependencies]
+# Checks the images an editor attaches before they are sent.
+base64 = "0.22"
+draggy-agent = { path = "../agent" }
+draggy-agent-tools = { path = "../agent-tools" }
+draggy-diagnostics = { path = "../diagnostics" }
+draggy-mcp = { path = "../mcp" }
+draggy-media = { path = "../media" }
+draggy-providers = { path = "../providers" }
+draggy-recipe = { path = "../recipe" }
+draggy-repomap = { path = "../repomap" }
+draggy-storage = { path = "../storage" }
+draggy-tools = { path = "../tools" }
+draggy-web = { path = "../web" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+# Reads the API key in `--setup` with echo off, on every platform, without unsafe code here.
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Commands and git are async in draggy-tools; an MCP call races the turn's stop.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+# Turns editor file:// URIs into local paths on every OS.
+url = "2"
+zeroize = "1"
+
+[dev-dependencies]
+draggy-testkit = { path = "../testkit" }
+tempfile = "3"

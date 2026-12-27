@@ -1,0 +1,35 @@
+name: Mac try check
+# Starts the finished test app of a Mac try run on Apple silicon and takes pictures. It builds and publishes nothing.
+on:
+  push:
+    branches: [mac-try-check-*]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    name: Probe ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARTIFACT: "17955043649"
+      SHA256: da4b60f0ab0cb0758cc3b056ff326e58e3e31c68131b831d7bdef6a49b0f8e0a
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash probe.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-${{ matrix.os }}
+          path: out
+          retention-days: 7

@@ -1,0 +1,55 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Build output
+Draggy_Setup
+
+# Local toolchains
+.dotnet
+dotnet-install.ps1
+
+# AI
+.claude
+.agents
+.impeccable
+graphify-out
+# Local planning docs
+/docs/
+/scratch/
+app/build/release-notes.md
+.env.local
+
+# Rust core build output
+core/target
+
+# SQLite sidecar files the storage fixtures leave behind when a test opens a database
+shared/fixtures/**/*.db-shm
+shared/fixtures/**/*.db-wal
+
+vendor/
+
+# Websites
+websites/*/public
+websites/*/.vercel

@@ -1,0 +1,10 @@
+# Drag a file into the window and ask about it
+// row 40
+model: say "The notice period is three months."
+
+- drop "rental-agreement.txt"
+- wait for "rental-agreement.txt"
+- look
+- type "How long is the notice period?" into "Ask anything"
+- press Enter
+- wait for the answer

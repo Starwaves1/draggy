@@ -1,0 +1,121 @@
+{
+  "version": "3.0.19",
+  "build": 19,
+  "tag": "b-19",
+  "date": "2026-12-07",
+  "stars": 13,
+  "assets": {
+    "windows-exe": {
+      "name": "draggy_3.0.19_setup.exe",
+      "url": "https://github.com/Lucki74/draggy/releases/download/b-19/draggy_3.0.19_setup.exe",
+      "size": 162175723,
+      "sha512": "7745acad5b32523b6d331786e3ba15e3885e4afce293c2718a6280b023006cdd0837ee2861fd915116d5bd4ef9a9646f5918ec726bbec00d44511776c9c5c64f"
+    },
+    "macos-zip": {
+      "name": "Draggy-3.0.19-macos-universal.zip",
+      "url": "https://github.com/Lucki74/draggy/releases/download/b-19/Draggy-3.0.19-macos-universal.zip",
+      "size": 209815103
+    },
+    "linux-deb": {
+      "name": "draggy_3.0.19_amd64.deb",
+      "url": "https://github.com/Lucki74/draggy/releases/download/b-19/draggy_3.0.19_amd64.deb",
+      "size": 244094424
+    },
+    "linux-rpm": {
+      "name": "draggy-3.0.19-1.x86_64.rpm",
+      "url": "https://github.com/Lucki74/draggy/releases/download/b-19/draggy-3.0.19-1.x86_64.rpm",
+      "size": 244331033
+    },
+    "linux-appimage": {
+      "name": "draggy_3.0.19_amd64.AppImage",
+      "url": "https://github.com/Lucki74/draggy/releases/download/b-19/draggy_3.0.19_amd64.AppImage",
+      "size": 309135864
+    }
+  },
+  "recent": [
+    {
+      "tag": "b-19",
+      "build": 19,
+      "version": "3.0.19",
+      "date": "2026-12-07",
+      "html_url": "https://github.com/Lucki74/draggy/releases/tag/b-19",
+      "notes": {
+        "updates": [
+          "Agent commands run in a sandbox except in YOLO.",
+          "The sandbox has no network unless you turn it on.",
+          "The Linux sandbox needs KVM and `zstd` installed.",
+          "On Windows the installer sets up the WSL sandbox.",
+          "On Apple silicon Macs the sandbox is a Debian VM.",
+          "If the sandbox cannot start, every command asks first.",
+          "Hooks run your own commands around tool calls and sessions.",
+          "The agent can hand tasks to subagents you can stop.",
+          "Routines run a saved prompt on a schedule you pick.",
+          "A Telegram bot can chat with Draggy and handle approvals.",
+          "Compare models shows up to four answers side by side.",
+          "Rewind returns a chat and its files to earlier messages."
+        ],
+        "fixes": [
+          "The engine download now refuses files without a published checksum.",
+          "Chats are saved in Draggy's database again.",
+          "Build 18 chats move into the database on first launch.",
+          "Escape on images or Settings no longer stops the agent.",
+          "A queued message now waits for the whole reply.",
+          "File tools can no longer change anything inside `.git` folders.",
+          "Web pictures in answers load only after a click.",
+          "On Windows, Git Bash no longer leaks PATH and TEMP.",
+          "Windows command output in your code page now reads correctly.",
+          "Queued messages wait for their own project to be shown.",
+          "Claude thinking models no longer fail on later messages.",
+          "Approval cards update as soon as the sandbox is ready."
+        ]
+      }
+    },
+    {
+      "tag": "b-18",
+      "build": 18,
+      "version": "3.0.18",
+      "date": "2026-11-26",
+      "html_url": "https://github.com/Lucki74/draggy/releases/tag/b-18",
+      "notes": {
+        "updates": [
+          "API keys now save on every Mac and Linux system. They are encrypted with a key file tied to the machine, so Draggy no longer needs the system keychain.",
+          "On macOS the window uses the system traffic lights, closing the window keeps Draggy running in the Dock, and MCP servers no longer add a second Dock icon.",
+          "Chats can be exported as PDF, and PDF export now works on macOS.",
+          "Settings has a Check for updates button and a Default shell choice for new terminals. Terminals start in your login shell by default.",
+          "MCP servers install with the npm that ships with Draggy, so you no longer need Node.js installed.",
+          "A new Permissions page in Settings, Code has Always allow and Never allow rules for commands, paths, tools and websites, in every project or just one. Never allow wins in every mode, auto included.",
+          "Any model can be deleted from Settings, Models, even the one in use, and embedding models no longer show up as chat models."
+        ],
+        "fixes": [
+          "The browser pane's address bar, back and forward buttons work on macOS and Linux.",
+          "Folders that are not Git repositories no longer fill the log with Git errors."
+        ]
+      }
+    },
+    {
+      "tag": "b-17",
+      "build": 17,
+      "version": "3.0.17",
+      "date": "2026-11-26",
+      "html_url": "https://github.com/Lucki74/draggy/releases/tag/b-17",
+      "notes": {
+        "updates": [
+          "Draggy now runs on the same Tauri app on Windows, macOS and Linux, with one look, shell and setup everywhere.",
+          "Draggy is available on macOS, for Apple silicon Macs running macOS 14 or newer. It is signed ad hoc, so clear the quarantine flag or use right click, Open the first time.",
+          "Linux gets an AppImage next to the .deb and .rpm packages.",
+          "Every platform now updates itself from its own signed feed. Windows users on build 16 need to install build 17 by hand once; later builds arrive on their own.",
+          "Video tools on macOS and Linux use a bundled ffmpeg, so you no longer need to install one.",
+          "API server settings are easier to read and set up.",
+          "Models from an added provider now have an on/off switch and start switched on.",
+          "Draggy reads the context window from llama.cpp and vLLM model lists."
+        ],
+        "fixes": [
+          "Adding a Custom (OpenAI-compatible) provider works again.",
+          "Free disk space shows the right number on macOS.",
+          "Chat stays visible when you drag the side pane wide.",
+          "Web searches no longer come back empty when a search engine shows a bot check."
+        ]
+      }
+    }
+  ]
+}

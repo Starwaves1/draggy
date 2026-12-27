@@ -1,0 +1,130 @@
+name: Bug report
+description: Something in Draggy isn't working as expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug. Drag screenshots in here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+
+  - type: input
+    id: version
+    attributes:
+      label: Draggy build
+      description: Shown in Settings → About.
+      placeholder: "build 19"
+    validations:
+      required: true
+
+  - type: input
+    id: earlier-build
+    attributes:
+      label: Did this work in an earlier build?
+      description: The last build where it worked, if you know it.
+      placeholder: "build 18, or no"
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: Pick every one where you saw it. On a Mac, Draggy needs Apple silicon.
+      multiple: true
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple silicon)
+        - Linux .deb
+        - Linux .rpm
+        - Linux AppImage
+    validations:
+      required: true
+
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: e.g. Windows 11 25H2, macOS 26.4 or Ubuntu 26.04
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat
+        - Code projects
+        - Plans
+        - Browser
+        - Research
+        - Document search
+        - Image generation
+        - Voice
+        - Extensions
+        - Sandbox
+        - Providers
+        - Engines
+        - Settings
+        - Install and updates
+        - CLI
+        - Other
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Chat
+        - Code, Turbo
+        - Code, Accept edits
+        - Code, YOLO
+        - Not sure
+
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      description: A cloud provider and its model, or a local GGUF file.
+      placeholder: e.g. Local, Qwen3.6-35B-A3B Q4_K_M
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: CPU / GPU / RAM
+      placeholder: e.g. Ryzen 7 7840HS / RTX 4070 8 GB / 32 GB, or M3 Pro 36 GB
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics
+      description: In Settings → Diagnostics, press Export diagnostics and drag the file in here. It hides your home folder and user name. You can also paste the lines from app.log.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues
+          required: true
+        - label: I'm on the latest build
+          required: true

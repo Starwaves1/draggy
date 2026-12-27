@@ -1,0 +1,4152 @@
+{
+  "area": "budgetGuard",
+  "description": "The spend cap's rules. In a `budgetFailure` case the window draws the headline from the reply's kind in both runtimes, so only the TypeScript side checks it against the app's words; Rust hands back the case's own.",
+  "cases": [
+    {
+      "name": "the warning share and the error prefix",
+      "input": {
+        "op": "constants"
+      },
+      "expected": {
+        "BUDGET_WARN_RATIO": 0.8,
+        "BUDGET_ERROR_PREFIX": "Budget reached"
+      }
+    },
+    {
+      "name": "the daily period starts at local midnight at offset 0",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "daily",
+        "utcOffsetMinutes": 0
+      },
+      "expected": 1775001600000
+    },
+    {
+      "name": "the monthly period starts at local midnight at offset 0",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "monthly",
+        "utcOffsetMinutes": 0
+      },
+      "expected": 1775001600000
+    },
+    {
+      "name": "the daily period starts at local midnight at offset -300",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "daily",
+        "utcOffsetMinutes": -300
+      },
+      "expected": 1774933200000
+    },
+    {
+      "name": "the monthly period starts at local midnight at offset -300",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "monthly",
+        "utcOffsetMinutes": -300
+      },
+      "expected": 1772341200000
+    },
+    {
+      "name": "the daily period starts at local midnight at offset 540",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "daily",
+        "utcOffsetMinutes": 540
+      },
+      "expected": 1774969200000
+    },
+    {
+      "name": "the monthly period starts at local midnight at offset 540",
+      "input": {
+        "op": "periodStart",
+        "now": 1775008800000,
+        "period": "monthly",
+        "utcOffsetMinutes": 540
+      },
+      "expected": 1774969200000
+    },
+    {
+      "name": "only billed rows with a number cost since the start count, stopped turns included",
+      "input": {
+        "op": "spendSince",
+        "rows": [
+          {
+            "recordedAt": 1773543599000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 100
+          },
+          {
+            "recordedAt": 1773543598000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 200
+          },
+          {
+            "recordedAt": 1773543597000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "account",
+            "costMicros": 400
+          },
+          {
+            "recordedAt": 1773543596000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "local",
+            "costMicros": 800
+          },
+          {
+            "recordedAt": 1773543595000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": null
+          },
+          {
+            "recordedAt": 1773543594000,
+            "kind": "billed",
+            "model": "@openai/m"
+          },
+          {
+            "recordedAt": 1773284400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1600
+          },
+          {
+            "recordedAt": 1773543593000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 3200,
+            "aborted": true
+          }
+        ],
+        "since": 1773457200000
+      },
+      "expected": 3500
+    },
+    {
+      "name": "one provider's spend leaves the others out",
+      "input": {
+        "op": "spendSince",
+        "rows": [
+          {
+            "recordedAt": 1773543599000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 100
+          },
+          {
+            "recordedAt": 1773543598000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 200
+          },
+          {
+            "recordedAt": 1773543597000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "account",
+            "costMicros": 400
+          },
+          {
+            "recordedAt": 1773543596000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "local",
+            "costMicros": 800
+          },
+          {
+            "recordedAt": 1773543595000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": null
+          },
+          {
+            "recordedAt": 1773543594000,
+            "kind": "billed",
+            "model": "@openai/m"
+          },
+          {
+            "recordedAt": 1773284400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1600
+          },
+          {
+            "recordedAt": 1773543593000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 3200,
+            "aborted": true
+          }
+        ],
+        "since": 1773457200000,
+        "providerId": "openai"
+      },
+      "expected": 3300
+    },
+    {
+      "name": "a row on the start counts",
+      "input": {
+        "op": "spendSince",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 5
+          }
+        ],
+        "since": 1773543600000
+      },
+      "expected": 5
+    },
+    {
+      "name": "no budgets is clear",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "switched off budgets are clear",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": false,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "enabled with no limits is clear",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "zero and negative limits are no limits",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 0,
+            "monthlyMicros": -5
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": null,
+        "period": null,
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "below the warning share is ok and still names the limit",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 7990000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 7990000,
+        "limitMicros": 10000000,
+        "ratio": 0.799
+      }
+    },
+    {
+      "name": "the warning share warns",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 8000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "warn",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 8000000,
+        "limitMicros": 10000000,
+        "ratio": 0.8
+      }
+    },
+    {
+      "name": "the whole limit blocks",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "a spent month blocks while the day has room",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773111600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 90000000
+          },
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "monthly",
+        "spentMicros": 91000000,
+        "limitMicros": 50000000,
+        "ratio": 1.82
+      }
+    },
+    {
+      "name": "a provider cap about to run out outranks a global one with room",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 9000000
+          },
+          {
+            "recordedAt": 1773543600000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 1000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "warn",
+        "scope": "provider",
+        "period": "daily",
+        "spentMicros": 9000000,
+        "limitMicros": 10000000,
+        "ratio": 0.9
+      }
+    },
+    {
+      "name": "another provider's cap does not apply",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 9000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "anthropic": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 9000000,
+        "limitMicros": 100000000,
+        "ratio": 0.09
+      }
+    },
+    {
+      "name": "the global cap counts every provider",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          },
+          {
+            "recordedAt": 1773543600000,
+            "model": "@anthropic/m",
+            "providerId": "anthropic",
+            "kind": "billed",
+            "costMicros": 4000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "an empty provider id has no cap of its own",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@/m",
+            "providerId": "",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 100000000,
+        "ratio": 0.1
+      }
+    },
+    {
+      "name": "a priced stopped turn counts toward the cap",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000,
+            "aborted": true
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "an equal share keeps the first limit found",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 5000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 5000000,
+        "limitMicros": 10000000,
+        "ratio": 0.5
+      }
+    },
+    {
+      "name": "an earlier UTC day is still today five hours behind UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773482400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000,
+        "utcOffsetMinutes": -300
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 10000000,
+        "limitMicros": 10000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "the same row is yesterday in UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773482400000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 0,
+        "limitMicros": 10000000,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "the month has not turned yet five hours behind UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773964800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 50000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1775008800000,
+        "utcOffsetMinutes": -300
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "monthly",
+        "spentMicros": 50000000,
+        "limitMicros": 50000000,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "the month has turned in UTC",
+      "input": {
+        "op": "checkBudget",
+        "rows": [
+          {
+            "recordedAt": 1773964800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 50000000
+          }
+        ],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1775008800000
+      },
+      "expected": {
+        "state": "ok",
+        "scope": "global",
+        "period": "monthly",
+        "spentMicros": 0,
+        "limitMicros": 50000000,
+        "ratio": 0
+      }
+    },
+    {
+      "name": "a global stop names no provider",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "global",
+          "period": "daily",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        },
+        "providerLabel": "OpenAI"
+      },
+      "expected": "Budget reached: 12000000 micros of 10000000 micros daily limit spent."
+    },
+    {
+      "name": "a provider stop names its provider",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "provider",
+          "period": "monthly",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        },
+        "providerLabel": "OpenAI"
+      },
+      "expected": "Budget reached for OpenAI: 12000000 micros of 10000000 micros monthly limit spent."
+    },
+    {
+      "name": "a provider stop without a label names none",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "provider",
+          "period": "monthly",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        }
+      },
+      "expected": "Budget reached: 12000000 micros of 10000000 micros monthly limit spent."
+    },
+    {
+      "name": "a provider stop with an empty label names none",
+      "input": {
+        "op": "budgetMessage",
+        "status": {
+          "state": "blocked",
+          "scope": "provider",
+          "period": "monthly",
+          "spentMicros": 12000000,
+          "limitMicros": 10000000,
+          "ratio": 1.2
+        },
+        "providerLabel": ""
+      },
+      "expected": "Budget reached: 12000000 micros of 10000000 micros monthly limit spent."
+    },
+    {
+      "name": "switched off budgets never stop",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": false,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "the built in engine is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "qwen3:8b",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "an account login is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "@claude/opus",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "a local provider is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "@lan/llama",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "an unknown provider is never stopped",
+      "input": {
+        "op": "budgetStop",
+        "model": "@gone/model",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "a billed provider under its limits goes ahead",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 9990000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "a billed provider over the global limit stops with dollars",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 12340000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $12.34 of $10.00 daily limit spent."
+    },
+    {
+      "name": "the turn's unsaved passes tip the cap",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 9000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 1000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a subagent on another provider counts toward the global cap",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 2000000
+          },
+          {
+            "model": "@anthropic/sonnet",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a subagent on another provider leaves this provider's cap alone",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 2000000
+          },
+          {
+            "model": "@anthropic/sonnet",
+            "costMicros": 5000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
+    },
+    {
+      "name": "parent and subagent passes on one provider both count",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 100000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 10000000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 6000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 2000000
+          },
+          {
+            "model": "@openai/gpt-mini",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "free, unpriced and local running passes count nothing",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "running": [
+          {
+            "model": "@openai/gpt",
+            "costMicros": 0
+          },
+          {
+            "model": "@openai/gpt",
+            "costMicros": -5
+          },
+          {
+            "model": "qwen3:8b",
+            "costMicros": 5000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a priced stopped turn stops the next send",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000,
+            "aborted": true
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a provider cap names its provider and writes thousands",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt-4o/2024",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 1500000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773370800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1600250000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,600.25 of $1,500.00 monthly limit spent."
+    },
+    {
+      "name": "the month five hours behind UTC still holds the end of March",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773964800000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 50000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1775008800000,
+        "utcOffsetMinutes": -300
+      },
+      "expected": "Budget reached: $50.00 of $50.00 monthly limit spent."
+    },
+    {
+      "name": "a model with no slash names its provider by the whole rest",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 10000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a fr-FR system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a es-ES system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a ru-RU system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a en-US system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "a pass under the cap lets the turn go on",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 900000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 500,
+            "responseTokens": 100,
+            "passUsage": [
+              {
+                "input": 500,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a pass that reaches the cap exactly stops the next one",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 900000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 800,
+            "responseTokens": 100,
+            "passUsage": [
+              {
+                "input": 800,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.00 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a pass over the cap stops the next one",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 200,
+            "responseTokens": 0,
+            "passUsage": [
+              {
+                "input": 200,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 0,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.01 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a child's passes count with its parent's, each priced on its own model",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/cheap",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 900000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 1000,
+            "responseTokens": 500,
+            "passUsage": [
+              {
+                "input": 1000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 500,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          },
+          {
+            "model": "@openai/pricey",
+            "promptTokens": 900,
+            "responseTokens": 50,
+            "passUsage": [
+              {
+                "input": 900,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 50,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.00 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a pass on a model with no price counts nothing",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/unknown",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 1000000,
+            "responseTokens": 1000000,
+            "passUsage": [
+              {
+                "input": 1000000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 1000000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a custom server's pass counts nothing",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@custom/model",
+        "turnModel": "@custom/model",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 1000000,
+            "responseTokens": 1000000,
+            "passUsage": [
+              {
+                "input": 1000000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 1000000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a pass with no token split is priced from its counts",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 950000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 400,
+            "responseTokens": 100
+          }
+        ]
+      },
+      "expected": "Budget reached: $1.01 of $1.00 daily limit spent."
+    },
+    {
+      "name": "a local model's passes never stop it",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": {
+          "generatedAt": "2026-12-01T00:00:00.000Z",
+          "providers": {
+            "openai": {
+              "cheap": {
+                "inputPerM": 1,
+                "outputPerM": 2
+              },
+              "pricey": {
+                "inputPerM": 100,
+                "outputPerM": 200
+              }
+            }
+          }
+        },
+        "now": 1773543600000,
+        "sending": "@lan/model",
+        "turnModel": "@lan/model",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 100000,
+            "responseTokens": 100000,
+            "passUsage": [
+              {
+                "input": 100000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "no table prices nothing, so no pass stops",
+      "input": {
+        "op": "passStop",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 1000000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "instances": [
+          {
+            "id": "openai",
+            "type": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "custom",
+            "type": "custom",
+            "kind": "cloud",
+            "label": "Custom"
+          },
+          {
+            "id": "lan",
+            "type": "ollama",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "table": null,
+        "now": 1773543600000,
+        "sending": "@openai/pricey",
+        "turnModel": "@openai/pricey",
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/pricey",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 990000
+          }
+        ],
+        "spent": [
+          {
+            "model": "",
+            "promptTokens": 100000,
+            "responseTokens": 100000,
+            "passUsage": [
+              {
+                "input": 100000,
+                "cacheRead": 0,
+                "cacheWrite": 0,
+                "output": 100000,
+                "reasoning": 0,
+                "source": "reported"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-03-30T21:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711834200000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711749600000,
+        "monthly": 1709244000000
+      }
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-03-30T22:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711837800000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711836000000,
+        "monthly": 1709244000000
+      }
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-03-31T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711879200000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711836000000,
+        "monthly": 1709244000000
+      }
+    },
+    {
+      "name": "Asia/Beirut 2024-03-31, clocks jump forward at midnight east of UTC: 2024-04-01T04:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Beirut",
+        "now": 1711944000000,
+        "change": {
+          "at": 1711836000000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1711918800000,
+        "monthly": 1711918800000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-25T21:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714080600000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1713996000000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-25T22:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714084200000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1714082400000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-26T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714125600000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1714082400000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Africa/Cairo 2024-04-26, clocks jump forward at midnight east of UTC: 2024-04-27T04:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Africa/Cairo",
+        "now": 1714190400000,
+        "change": {
+          "at": 1714082400000,
+          "offsetBeforeMinutes": 120,
+          "offsetAfterMinutes": 180
+        }
+      },
+      "expected": {
+        "daily": 1714165200000,
+        "monthly": 1711922400000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-23T21:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603488600000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603486800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-23T22:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603492200000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603486800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-24T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603533600000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603486800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "Asia/Gaza 2020-10-24, midnight happens twice east of UTC: 2020-10-25T04:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Asia/Gaza",
+        "now": 1603598400000,
+        "change": {
+          "at": 1603490400000,
+          "offsetBeforeMinutes": 180,
+          "offsetAfterMinutes": 120
+        }
+      },
+      "expected": {
+        "daily": 1603576800000,
+        "monthly": 1601499600000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-11T03:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662867000000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662782400000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-11T04:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662870600000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662868800000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-11T16:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662912000000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662868800000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Santiago 2022-09-11, clocks jump forward at midnight west of UTC: 2022-09-12T10:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Santiago",
+        "now": 1662976800000,
+        "change": {
+          "at": 1662868800000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -180
+        }
+      },
+      "expected": {
+        "daily": 1662951600000,
+        "monthly": 1662004800000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-10T04:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710045000000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1709960400000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-10T05:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710048600000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1710046800000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-10T17:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710090000000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1710046800000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-03-10, clocks jump forward at midnight west of UTC: 2024-03-11T11:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1710154800000,
+        "change": {
+          "at": 1710046800000,
+          "offsetBeforeMinutes": -300,
+          "offsetAfterMinutes": -240
+        }
+      },
+      "expected": {
+        "daily": 1710129600000,
+        "monthly": 1709269200000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-03T04:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730608200000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-03T05:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730611800000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-03T17:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730653200000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/Havana 2024-11-03, midnight happens twice west of UTC: 2024-11-04T11:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/Havana",
+        "now": 1730718000000,
+        "change": {
+          "at": 1730610000000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730696400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-03T05:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730611800000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-03T06:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730615400000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-03T18:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730656800000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730606400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "America/New_York 2024-11-03, clocks go back at two in the morning: 2024-11-04T12:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "America/New_York",
+        "now": 1730721600000,
+        "change": {
+          "at": 1730613600000,
+          "offsetBeforeMinutes": -240,
+          "offsetAfterMinutes": -300
+        }
+      },
+      "expected": {
+        "daily": 1730696400000,
+        "monthly": 1730433600000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-03-31T00:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711845000000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711843200000,
+        "monthly": 1709251200000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-03-31T01:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711848600000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711843200000,
+        "monthly": 1709251200000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-03-31T13:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711890000000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711843200000,
+        "monthly": 1709251200000
+      }
+    },
+    {
+      "name": "Europe/London 2024-03-31, clocks go forward at one in the morning: 2024-04-01T07:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Europe/London",
+        "now": 1711954800000,
+        "change": {
+          "at": 1711846800000,
+          "offsetBeforeMinutes": 0,
+          "offsetAfterMinutes": 60
+        }
+      },
+      "expected": {
+        "daily": 1711926000000,
+        "monthly": 1711926000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-06T14:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712413800000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712408400000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-06T15:30:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712417400000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712408400000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-07T03:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712458800000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712408400000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "Australia/Lord_Howe 2024-04-07, clocks go back half an hour: 2024-04-07T21:00:00.000Z",
+      "input": {
+        "op": "localPeriodStarts",
+        "zone": "Australia/Lord_Howe",
+        "now": 1712523600000,
+        "change": {
+          "at": 1712415600000,
+          "offsetBeforeMinutes": 660,
+          "offsetAfterMinutes": 630
+        }
+      },
+      "expected": {
+        "daily": 1712496600000,
+        "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "en-US dollars: zero is $0.00",
+      "input": {
+        "op": "dollars",
+        "micros": 0
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: 0.0001 is under a cent",
+      "input": {
+        "op": "dollars",
+        "micros": 100
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.0049 is under a cent",
+      "input": {
+        "op": "dollars",
+        "micros": 4900
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.005 is under a cent, decided before rounding",
+      "input": {
+        "op": "dollars",
+        "micros": 5000
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.009 is under a cent, not a rounded cent",
+      "input": {
+        "op": "dollars",
+        "micros": 9000
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.01 is one cent",
+      "input": {
+        "op": "dollars",
+        "micros": 10000
+      },
+      "expected": "$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.015 rounds half up to two cents",
+      "input": {
+        "op": "dollars",
+        "micros": 15000
+      },
+      "expected": "$0.02"
+    },
+    {
+      "name": "en-US dollars: 1234.5",
+      "input": {
+        "op": "dollars",
+        "micros": 1234500000
+      },
+      "expected": "$1,234.50"
+    },
+    {
+      "name": "en-US dollars: a million dollars",
+      "input": {
+        "op": "dollars",
+        "micros": 1000000000000
+      },
+      "expected": "$1,000,000.00"
+    },
+    {
+      "name": "en-US dollars: a negative amount reads $0.00",
+      "input": {
+        "op": "dollars",
+        "micros": -5
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: 0.0000004 is above zero and under a cent",
+      "input": {
+        "op": "dollars",
+        "micros": 0.4
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 999.995 carries into the thousands",
+      "input": {
+        "op": "dollars",
+        "micros": 999995000
+      },
+      "expected": "$1,000.00"
+    },
+    {
+      "name": "en-US dollars: 1.005, whose double lies below the tie, rounds up",
+      "input": {
+        "op": "dollars",
+        "micros": 1005000
+      },
+      "expected": "$1.01"
+    },
+    {
+      "name": "en-US dollars: 1234567.891",
+      "input": {
+        "op": "dollars",
+        "micros": 1234567891000
+      },
+      "expected": "$1,234,567.89"
+    },
+    {
+      "name": "en-US dollars: the smallest positive amount a double holds is above zero",
+      "input": {
+        "op": "dollars",
+        "micros": 5e-324
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite quotidienne atteinte : $1,234.50 dépensés sur $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte : $1,234.50 dépensés sur $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite quotidienne atteinte pour OpenAI : <$0.01 dépensés sur <$0.01."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte pour OpenAI : $2.00 dépensés sur $2.00."
+      }
+    },
+    {
+      "name": "a provider's name is filled in as written, slots and dollar signs and all",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "{limit} $& {spent}"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte pour {limit} $& {spent} : $2.00 dépensés sur $2.00."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite diario: has gastado $1,234.50 de $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite mensual: has gastado $1,234.50 de $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite diario para OpenAI: has gastado <$0.01 de <$0.01."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite mensual para OpenAI: has gastado $2.00 de $2.00."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут дневной лимит: потрачено $1,234.50 из $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут месячный лимит: потрачено $1,234.50 из $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут дневной лимит для OpenAI: потрачено <$0.01 из <$0.01."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут месячный лимит для OpenAI: потрачено $2.00 из $2.00."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached: $1,234.50 of $0.05 daily limit spent."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached: $1,234.50 of $0.05 monthly limit spent."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached for OpenAI: <$0.01 of <$0.01 daily limit spent."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached for OpenAI: $2.00 of $2.00 monthly limit spent."
+      }
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+import { useContext, useEffect, useRef, type MouseEvent } from "react";
+import { Button, Icon } from "../ui";
+import { inPlainView, isTyping, underLayer } from "../ui/overlays";
+import type { ApprovalAnswer, SearchStep } from "../types";
+import { RailContext } from "./railContext";
+import { NO_SANDBOX, useSandbox } from "../app/sandbox";
+import { sandboxFailureText } from "../settings/sandboxFailure";
+import { CONCERN_KEY } from "./concerns";
+import { MANY_LINES, plainly } from "./approvalDisplay";
+
+export interface ApprovalCardProps {
+  step: SearchStep;
+  t: (key: string) => string;
+  onAnswer?: (approvalId: string, answer: ApprovalAnswer) => void;
+}
+
+const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = [
+  { answer: "once", label: "allowOnce", primary: true },
+  { answer: "task", label: "allowForTask" },
+  { answer: "workspace", label: "allowAlways" },
+];
+
+const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
+
+/** A command that would run on this computer because no sandbox is ready: why, what setting it up downloads, and only
+ * the choices for this one command, the setup first where it is what is missing. */
+function useHostFallback(approval: SearchStep["approval"], t: (key: string) => string) {
+  const sandbox = useSandbox();
+  const { status } = sandbox;
+  const place = approval?.sandbox;
+  if (!place) return null;
+  // A sandbox that became ready while the card waited takes a rerouted run_command, so the card asks plainly.
+  // A direct request to leave the sandbox still runs on this computer, so its card keeps saying so.
+  if (status.state === "ready" && approval?.rerouted) return null;
+  const setUp =
+    place !== "notSetUp"
+      ? null
+      : status.state === "needsWsl"
+        ? { label: t("sandboxWslSetUp"), body: t("sandboxWslConfirmBody").replace("{size}", megabytes(status.bytes)) }
+        : status.state === "missing"
+          ? { label: t("sandboxCardSetUp").replace("{size}", megabytes(status.bytes)), body: t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", megabytes(status.bytes)) }
+          : null;
+  // Once ready, the reason the card first gave no longer holds; the button still says where it runs.
+  const why =
+    status.state === "ready"
+      ? null
+      : place === "notSetUp"
+      ? t("sandboxCardNotSetUp")
+      : place === "failed"
+        ? `${t("sandboxCardFailed")} ${sandboxFailureText(sandbox, t) ?? (status.state === "failed" ? status.error : "")}`
+        : place === "unavailable"
+          ? t("sandboxCardUnavailable")
+          : null;
+  const choices: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = [
+    ...(setUp ? [{ answer: "sandbox" as const, label: setUp.label, primary: true }] : []),
+    { answer: "once", label: t("sandboxCardRunHere"), primary: !setUp },
+  ];
+  return { why, body: setUp?.body ?? null, choices };
+}
+
+/** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
+ * this card until a button is pressed, or its number key, as in Claude Code's menus. */
+export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
+  const approval = step.approval;
+  const command = approval?.kind === "command";
+  // A command that cannot be read safely is never remembered, so only "once" is offered for it.
+  const remembers = !command || Boolean(approval?.allows?.length);
+  const fallback = useHostFallback(approval, t);
+  const offered = fallback?.choices ?? CHOICES.filter((choice) => remembers || choice.answer === "once");
+  const answers: ApprovalAnswer[] = [...offered.map((choice) => choice.answer), "no"];
+  const pending = Boolean(approval && !step.answer && onAnswer);
+  // On a rail the node marks the answer, so the row drops its own icon.
+  const onRail = useContext(RailContext);
+  const approvalId = approval?.id;
+  const firstChoice = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLParagraphElement>(null);
+
+  // Focus the first action only if the user is not typing and no layer is on top: behind one, Enter would approve unseen.
+  useEffect(() => {
+    if (pending && !isTyping(document.activeElement) && !underLayer(firstChoice.current)) {
+      firstChoice.current?.focus({ preventScroll: false });
+    }
+  }, [pending, approvalId]);
+
+  useEffect(() => {
+    if (!pending || !approvalId) return;
+    const onKey = (event: KeyboardEvent) => {
+      // A digit an open menu, a question or an earlier card took is not an answer here.
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      const index = Number(event.key) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= answers.length) return;
+      if (!inPlainView(heading.current, firstChoice.current)) return;
+      event.preventDefault();
+      onAnswer?.(approvalId, answers[index]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // answers is derived from approval; its join is a stable dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, approvalId, answers.join(), onAnswer]);
+
+  if (!approval) return null;
+  /** A press of a button. One made with a key counts only while the button is in view, else it is brought there. */
+  const press = (event: MouseEvent<HTMLButtonElement>, answer: ApprovalAnswer) => {
+    const byKey = event.detail === 0;
+    if (byKey && !inPlainView(event.currentTarget)) event.currentTarget.scrollIntoView({ block: "nearest" });
+    else onAnswer?.(approval.id, answer);
+  };
+  const target = approval.target ? plainly(approval.target) : null;
+  const lines = target?.split("\n").length ?? 0;
+  const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
+
+  const typing = approval.tool === "task_input";
+
+  if (step.answer) {
+    const allowed = step.answer !== "no";
+
+    return (
+      <div className="rail-row flex min-h-6 items-center gap-[7px] text-[0.8125rem] text-text-secondary">
+        {!onRail && <Icon name={allowed ? "check" : "x"} size={16} className="flex-shrink-0" />}
+        <span className="flex-none">{allowed ? t("approvalAllowed") : t("approvalDeclined")}</span>
+        <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
+          {(command && target) || (typing ? t("approvalTaskInput") : approval.tool)}
+        </span>
+      </div>
+    );
+  }
+
+  const labelFor = (choice: (typeof CHOICES)[number]) =>
+    fallback
+      ? choice.label
+      : command && choice.answer === "workspace"
+        ? t("allowAlwaysCommand").replace("{command}", () => plainly((approval.allows ?? []).join(", ")))
+        : t(choice.label);
+
+  const digit = (n: number) => (
+    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60">
+      {n}
+    </span>
+  );
+
+  return (
+    <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="mb-4 rounded-md border border-rule-strong bg-surface-base p-4">
+      <p ref={heading} className="text-[0.8125rem] text-warn">
+        {t("approvalNeeded")}
+      </p>
+
+      {command ? (
+        <>
+          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t(typing ? "approvalTaskInput" : "approvalRunCommand")}</p>
+          {typing && target == null ? (
+            <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalTaskInputEmpty")}</p>
+          ) : (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
+              {target ?? approval.tool}
+            </pre>
+          )}
+          {lines > MANY_LINES && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalLines").replace("{n}", String(lines))}</p>}
+          {outside && <p className="mt-2 text-[0.8125rem] text-warn">{t("approvalOutside")}</p>}
+          {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}
+          {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
+          {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
+        </>
+      ) : (
+        <>
+          <p className="mt-2 font-mono text-[0.875rem] text-text-primary">{approval.tool}</p>
+          {target && (
+            <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all" title={target}>
+              {target}
+            </p>
+          )}
+        </>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {offered.map((choice, index) => (
+          <Button
+            key={choice.answer}
+            ref={index === 0 ? firstChoice : undefined}
+            variant={choice.primary ? "primary" : "secondary"}
+            size="dense"
+            aria-keyshortcuts={String(index + 1)}
+            onClick={(event) => press(event, choice.answer)}
+          >
+            {labelFor(choice)}
+            {digit(index + 1)}
+          </Button>
+        ))}
+
+        <Button
+          variant="ghost"
+          size="dense"
+          className="!text-danger"
+          aria-keyshortcuts={String(offered.length + 1)}
+          onClick={(event) => press(event, "no")}
+        >
+          {t("approvalNo")}
+          {digit(offered.length + 1)}
+        </Button>
+      </div>
+    </div>
+  );
+}

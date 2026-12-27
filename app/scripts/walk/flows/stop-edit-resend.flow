@@ -1,0 +1,15 @@
+# Stop an answer, edit the question, send again
+model: slowly say "Seven days could begin in Lisbon, where the first two days go to the old town, the river and the tiled houses, and then the train takes you north along the coast."
+model: say "Three days in Lisbon: the old town first, then Belém, then a day at the sea in Cascais."
+
+- type "Plan a week in Portugal" into "Ask anything"
+- press Enter
+- wait for "Seven days"
+- click "Stop"
+- look
+- hover last "Plan a week in Portugal"
+- click "Edit"
+- replace with "Plan three days in Lisbon"
+- click "Save"
+- wait for the answer
+- see "Cascais"

@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../vendor/python/**/*": "python/"
+    },
+    "createUpdaterArtifacts": true
+  }
+}

@@ -1,0 +1,58 @@
+---
+title: "Paramètres"
+description: "Chaque page de paramètres, et ce que chacune change."
+section: customize
+---
+
+Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **Code** chacun son côté. `/settings` ouvre celui où vous êtes.
+
+## Application
+
+| Page | Contient |
+| --- | --- |
+| Général | Langue de l'interface (anglais, français, espagnol ou russe), la ligne de vitesse et mémoire sous chaque réponse, et sur macOS et dans l'AppImage Linux, l'outil en ligne de commande, qui crée le lien `draggy` pour [`draggy acp`](doc:acp) |
+| Apparence | Thème, couleur d'accent et taille du texte : voir [Apparence](doc:appearance) |
+| Mises à jour | La version de Draggy et de ses composants, **Rechercher des mises à jour**, **Mise à jour automatique au démarrage**, et le **Canal** : **Versions publiées**, ou **Main (versions de développement)** pour la dernière build de développement dès sa sortie |
+| Modèles | Chaque modèle installé, le navigateur Hugging Face pour en ajouter, [la fenêtre de contexte](doc:glossary#context-window), [la limite de compactage](doc:glossary#compaction) et un bouton Décharger, ainsi que le modèle d'image (local ou cloud), la taille des images et le **Modèle annexe** |
+| Fournisseurs | Serveurs sur cet ordinateur, clés d'API et connexions avec un abonnement |
+| Recherche web | Automatique, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo ou Startpage |
+| Statistiques | Coût, tokens et réponses dans le temps, part utilisée des limites de chaque abonnement, vitesse par modèle, budgets et prix modifiables. Les réponses locales sont facturées au tarif OpenRouter du modèle sur lequel elles reposent |
+| Mémoire | **Utiliser la mémoire**, **Enregistrer de lui-même**, et ce que l'assistant retient de vous et de vos projets, que vous pouvez ajouter, modifier et supprimer |
+| Données | Ce qui est stocké, et l'effacement de l'historique |
+| Diagnostics | Le dossier des journaux, et Exporter les diagnostics pour un signalement de bug. L'export remplace votre dossier personnel et votre nom d'utilisateur |
+| Extensions | Serveurs, serveurs distants et compétences |
+| Accès à distance | L'association d'un téléphone ou d'un autre ordinateur, les appareils déjà associés et le relais |
+| API locale | Une API compatible OpenAI sur cet ordinateur, désactivée par défaut |
+
+![Les paramètres généraux de Draggy : langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)
+
+## Chat et Code
+
+Chacun a ses **Préférences** : son modèle, son mode de réflexion, son accès au web et ses instructions personnalisées. Chat ajoute **Parler** et **Bibliothèque**. Code ajoute **Autorisations** et **Projets**, où chaque projet garde son mode de permission, son `AGENTS.md` ou `DRAGGY.md` et tout ce que vous avez toujours autorisé.
+
+La page Bibliothèque indexe un dossier de documents par le sens, pour que les recherches dans Chat retrouvent les passages pertinents. L'indexation demande un modèle d'embedding. Draggy utilise celui que vous avez choisi, ou en choisit un adapté à votre carte graphique, et le télécharge la première fois que vous ajoutez un dossier. Quand un autre modèle prend le relais, les dossiers déjà ajoutés sont indexés à nouveau avec lui.
+
+Les instructions personnalisées sont ajoutées à chaque conversation de ce côté.
+
+Les Préférences de Code contiennent aussi **Sous-agents** et **Modèles des sous-agents**. [Sous-agents](doc:chat-and-code#subagents) explique les deux.
+
+## Accès à distance {#remote-access}
+
+Ouvrez `Paramètres → Accès à distance`, cliquez sur **Associer un appareil**, puis scannez le QR code avec l'appareil photo de votre téléphone ou ouvrez le lien sur l'autre appareil. Un code sert une seule fois et expire au bout de 10 minutes. L'ordinateur doit rester allumé, avec Draggy ouvert, pendant que vous l'utilisez d'ailleurs.
+
+Sur un téléphone, il y a quatre onglets : **Chat**, **Code**, **Modèles** et **Extensions**. Sur un ordinateur portable, les sessions s'affichent à côté de la conversation. Depuis l'un ou l'autre, vous pouvez :
+
+- Lancer, continuer et arrêter des discussions et des sessions de code, joindre des photos, et changer le modèle, l'effort et le mode de permission.
+- Lire les fichiers d'un projet, relire ses modifications, les valider dans un commit et changer de branche.
+- Utiliser un terminal dans le dossier du projet.
+- Activer ou désactiver vos serveurs MCP et vos compétences.
+
+Quand l'agent demande une autorisation, n'importe quel appareil associé peut répondre **Autoriser une fois**, **Cette session** ou **Refuser**. Les paramètres, les clés API et **Toujours autoriser ici** restent sur l'ordinateur.
+
+**Révoquer** retire un appareil et **Tout révoquer** les retire tous. Désactiver **Autoriser l'accès à distance** ferme la connexion.
+
+Les messages sont chiffrés de bout en bout et le relais ne voit que des données chiffrées. Draggy utilise `relay.draggy.org`, ou un relais que vous hébergez vous-même, à indiquer sous **Avancé**. Le relais sert aussi la petite page qui ouvre la connexion : utilisez-en un de confiance.
+
+## L'API locale
+
+Elle écoute en boucle locale uniquement, sur `127.0.0.1:11500` sauf si vous changez le port. Les requêtes doivent porter la clé, comme jeton Bearer ou dans `x-api-key`. Une requête avec un en-tête `Origin`, comme en envoie une page web, est refusée, sauf si vous ajoutez cette origine sous **Accès**. La même section permet d'utiliser les routes Ollama sans la clé. Elle sert `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/responses`, `/v1/messages`, `/v1/models` et les routes Ollama sous `/api`.
