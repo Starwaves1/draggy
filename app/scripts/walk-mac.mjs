@@ -5,7 +5,7 @@
  * For a throwaway Mac only: it takes over the mouse and keyboard, and starts Draggy with an empty folder of its own.
  * The terminal needs leave for accessibility and screen recording, which GitHub's Macs give. */
 import { execFileSync, spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -179,6 +179,8 @@ flow.steps = [...before, ...flow.steps];
 for (const [index, step] of [{ do: "open", words: "open Draggy" }, ...flow.steps].entries()) if (!(await walkStep(step, index))) break;
 await stop();
 close();
+// The folder was this walk's own, so its logs hold nothing of anybody's.
+for (const file of readdirSync(home, { recursive: true })) if (/\.(log|jsonl)$/.test(file)) copyFileSync(path.join(home, file), path.join(out, path.basename(file)));
 
 const report = writeReport({ flow, steps, unknown: [], logged: [], asked: model.asked, left: model.left(), where: "the real app on a Mac", ended: "" });
 writeFileSync(path.join(out, "walk.json"), JSON.stringify({ flow, steps, asked: model.asked }, null, 2));
