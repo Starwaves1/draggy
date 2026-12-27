@@ -17,6 +17,8 @@ export interface DesktopOptions {
   start: "fresh" | "bare" | "ready" | "cloud";
   model: string;
   prices: PriceTable;
+  /** What a made picture shows, as a data URL. */
+  picture: string;
   emit: (channel: string, payload: unknown) => void;
   /** The file the flow chose for the next dialog; null means the person closed it. */
   chooseFile: () => { name: string; size: number; data: string } | null;
@@ -27,13 +29,14 @@ interface CatalogEntry { id: string; name: string; kind: ProviderInstance["kind"
 const ENGINE_BYTES = 210e6;
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function createDesktop({ start, model, prices, emit, chooseFile }: DesktopOptions, catalog: CatalogEntry[]) {
+export function createDesktop({ start, model, prices, picture, emit, chooseFile }: DesktopOptions, catalog: CatalogEntry[]) {
   const chats = new Map<string, ChatSession>();
   const values = new Map<string, string>();
   const workspaces = new Map<string, Workspace>();
   const providers = new Map<string, ProviderInstance>();
   const turns: MetricRow[] = [];
   const created: { name: string; content: string }[] = [];
+  const drawn = new Set<string>();
   const installed: { filename: string; size: number }[] = [];
   const isSetUp = start === "ready" || start === "cloud";
   let setup: OnboardingRecord | null = isSetUp ? { version: 1, status: "done", path: "provider" } : null;
@@ -221,14 +224,16 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       }),
       configure: done,
       cancel: done,
-      generate: async ({ requestId, width = 1024, height = 1024, seed = 7 }) => {
+      generate: async ({ requestId, destination, width = 1024, height = 1024, seed = 7 }) => {
         emit("sd:progress", { requestId, status: "loading-model" });
         await wait(1000);
         for (let percent = 20; percent <= 100; percent += 20) {
           emit("sd:progress", { requestId, status: "generating", percent });
           await wait(400);
         }
-        return { success: true, path: "/home/you/Draggy/picture.png", filename: "picture.png", width, height, seed, model: "stand-in" };
+        const path = destination?.kind === "project" ? destination.path : "/home/you/Draggy/picture.png";
+        drawn.add(path);
+        return { success: true, path, filename: "picture.png", width, height, seed, model: "stand-in" };
       },
     },
     images: { cloudModels: () => ({ providers: [] }) },
@@ -281,7 +286,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     },
     files: {
       list: () => ({ success: true, entries: [] }),
-      read: (_workspace, path) => ({ success: false, error: `${path} does not exist.` }),
+      read: (_workspace, path) => (drawn.has(path) ? { success: true, dataUrl: picture } : { success: false, error: `${path} does not exist.` }),
       checkpoints: () => ({ success: true, checkpoints: [] }),
       checkpointsHeld: () => ({ success: true, held: [] }),
       checkpointStatus: () => ({ success: true, states: [] }),
