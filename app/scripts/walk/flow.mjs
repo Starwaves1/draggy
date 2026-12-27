@@ -13,6 +13,7 @@ const STEPS = [
   ['hover [first|last|2nd|3rd|4th] "Text"', step("hover (?:(first|last|2nd|3rd|4th) )?TEXT"), (nth, name) => ({ do: "hover", nth: COUNT[nth?.toLowerCase()], name: text(name) })],
   ['type "Text" [into "Field"]', step("type TEXT(?: into TEXT)?"), (value, field) => ({ do: "type", text: text(value), field: text(field) })],
   ['replace with "Text" [into "Field"]', step("replace with TEXT(?: into TEXT)?"), (value, field) => ({ do: "type", text: text(value), field: text(field), replace: true })],
+  ['drop "file"', step("drop TEXT"), (file) => ({ do: "drop", file: text(file) })],
   ["press Enter (or Escape, Tab, Shift+Enter, Mod+k ...)", step("press (\\S+)"), (key) => ({ do: "press", key })],
   ["scroll up / scroll down", step("scroll (up|down)"), (to) => ({ do: "scroll", to: to.toLowerCase() })],
   ["wait for the answer [up to 60 seconds]", step("wait for the answer(?: up to ([\\d.]+) seconds?)?"), (limit) => ({ do: "answer", limit: seconds(limit, 60) })],
