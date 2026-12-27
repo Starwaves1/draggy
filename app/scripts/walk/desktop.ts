@@ -3,6 +3,7 @@
  * answered: an app that shows nothing because the stand-in kept quiet would look like a finding. */
 import { createDraggyApi } from "../../src/platform/draggyApi.ts";
 import type { Memory } from "../../src/project/autoMemory.ts";
+import type { PriceTable } from "../../src/stats/cost.ts";
 import type { ChatSession, Message, MetricRow, OnboardingRecord, ProviderInstance, ProviderModel, Workspace } from "../../src/types";
 
 type Api = NonNullable<Window["draggy"]>;
@@ -15,7 +16,7 @@ export interface DesktopOptions {
    * runs, `bare` the same on a computer with no model at all. */
   start: "fresh" | "bare" | "ready" | "cloud";
   model: string;
-  prices: unknown;
+  prices: PriceTable;
   emit: (channel: string, payload: unknown) => void;
   /** The file the flow chose for the next dialog; null means the person closed it. */
   chooseFile: () => { name: string; size: number; data: string } | null;
@@ -235,7 +236,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       // The wire carries one object here, not the API's own arguments; no answer below reads it.
       pick: () => {
         const file = chooseFile();
-        return file ? { success: true, files: [{ path: `/home/you/${file.name}`, ...file }] } : { success: false, cancelled: true };
+        return file ? { success: true, files: [{ path: `/home/you/${file.name}`, ...file }] } : { success: false, cancelled: true, error: "" };
       },
     },
     exportChat: ({ defaultName }) => ({ saved: true, file: `/home/you/Documents/${defaultName}` }),
@@ -295,8 +296,12 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
     browserDriver: { status: () => ({ state: "ready", engine: "chrome-for-testing", version: "149" }) },
     browserAgent: { release: done, trustedSites: () => [] },
     browserPane: { setBounds: done, setVisible: done, closed: done },
-    voice: { status: () => ({ supported: false, installed: false }) },
-    tasks: { list: () => ({ success: true, tasks: [] }), hasRunning: () => false, takeInbox: () => [], forget: done },
+    voice: {
+      status: () => ({
+        supported: false, installed: false, downloading: false, active: false, totalBytes: 0, downloadedBytes: 0, missingFiles: [], voices: [], defaultVoice: "", activeVoice: "", modelsDir: "",
+      }),
+    },
+    tasks: { list: () => ({ success: true, tasks: [] }), hasRunning: () => ({ success: true, running: false }), takeInbox: () => ({ success: true, items: [] }), forget: done },
     shell: { list: () => ({ success: true, shells: [] }) },
     remote: { push: done },
     commands: { resetState: done },

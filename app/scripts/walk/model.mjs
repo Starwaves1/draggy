@@ -29,6 +29,8 @@ export function createModel(replies) {
       lastRole: last.role,
       messages: messages.length,
       tools: (body.tools ?? []).length,
+      // Only for walk.json: whether a memory or an instruction from the settings got here.
+      system: textOf(messages.find((message) => message.role === "system")?.content),
       // Whether the attached file reached the model is part of what a walk checks.
       sent: textOf([...messages].reverse().find((message) => message.role === "user")?.content).slice(-1500),
     });

@@ -107,7 +107,7 @@ async function gateway(request, response) {
   }
   const reply = model.next(await readBody(request));
   if (!reply.fail) return model.stream(reply, response);
-  const error = { kind: FAILURES[reply.fail] ?? "provider-unknown-error", status: reply.fail, provider: "LM Studio", providerMessage: "The stand-in was told to fail.", message: "The stand-in was told to fail." };
+  const error = { kind: FAILURES[reply.fail] ?? "provider-unknown-error", status: reply.fail, provider: flow.start === "cloud" ? "OpenAI" : "LM Studio", providerMessage: "The stand-in was told to fail.", message: "The stand-in was told to fail." };
   return response.writeHead(reply.fail, { "content-type": "application/json" }).end(JSON.stringify({ error }));
 }
 
