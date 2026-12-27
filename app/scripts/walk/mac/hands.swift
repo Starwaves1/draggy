@@ -122,6 +122,12 @@ func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 
 
 /// Does something, then watches the window's pixels until they changed and came to rest.
 func watch(_ limit: Double, _ act: () -> Void) -> [String: Any] {
+  // Looking at the pixels can take a minute on a runner, and the click would wait for it.
+  if getenv("HANDS_BLIND") != nil {
+    act()
+    usleep(400_000)
+    return ["blind": true]
+  }
   guard let area = window().flatMap(frame), let before = pixels(area) else {
     act()
     return ["blind": true]
