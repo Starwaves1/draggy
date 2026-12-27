@@ -157,8 +157,9 @@ const take = {
     await sleep(2500);
     const finder = Number(execFileSync("pgrep", ["-x", "Finder"], { encoding: "utf8" }));
     const { window } = await ask({ do: "look" });
-    return act({ do: "drag", name: path.basename(file), finder, ...center(window) });
+    return act({ do: "drag", name: path.basename(file), finder, ...center(window), picture: path.join(out, "held.png") });
   },
+  back: () => act({ do: "back" }),
   press: ({ key }) => act({ do: "press", key }),
   scroll: async ({ to }) => {
     const { window } = await ask({ do: "look" });

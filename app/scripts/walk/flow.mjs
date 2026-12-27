@@ -8,7 +8,7 @@ const seconds = (value, otherwise) => (value === undefined ? otherwise : Number(
 
 /** Each step a flow can hold: how it is written, and what it becomes. */
 const STEPS = [
-  ['click "Name" if it is there', step("click TEXT if it is there"), (name) => ({ do: "click", name: text(name), maybe: true })],
+  ['click [first|last|2nd|3rd|4th] "Name" if it is there', step("click (?:(first|last|2nd|3rd|4th) )?TEXT if it is there"), (nth, name) => ({ do: "click", nth: COUNT[nth?.toLowerCase()], name: text(name), maybe: true })],
   ['click [first|last|2nd|3rd|4th] "Name" [and choose "file"]', step("click (?:(first|last|2nd|3rd|4th) )?TEXT(?: and choose TEXT)?"), (nth, name, file) => ({ do: "click", nth: COUNT[nth?.toLowerCase()], name: text(name), file: text(file) })],
   ['hover [first|last|2nd|3rd|4th] "Text"', step("hover (?:(first|last|2nd|3rd|4th) )?TEXT"), (nth, name) => ({ do: "hover", nth: COUNT[nth?.toLowerCase()], name: text(name) })],
   ['type "Text" [into "Field"]', step("type TEXT(?: into TEXT)?"), (value, field) => ({ do: "type", text: text(value), field: text(field) })],
@@ -22,6 +22,7 @@ const STEPS = [
   ['see "Text"', step("see TEXT"), (value) => ({ do: "see", text: text(value) })],
   ['don\'t see "Text"', step("don't see TEXT"), (value) => ({ do: "see", text: text(value), not: true })],
   ["look", step("look"), () => ({ do: "look" })],
+  ["come back", step("come back"), () => ({ do: "back" })],
   ["restart", step("restart"), () => ({ do: "restart" })],
 ];
 
