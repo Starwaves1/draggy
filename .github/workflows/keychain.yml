@@ -1,0 +1,25 @@
+name: Keychain probe
+# Where Claude Code keeps a secret on a Mac when its home folder is a private one. Made-up values only, nobody signs in.
+on:
+  push:
+    branches: [keychain-probe-*]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          curl -fsSL -o claude https://downloads.claude.ai/claude-code-releases/2.1.284/darwin-x64/claude
+          echo "79441b868935a11ed0630b2ee59327eda9f6a93bb8d470bd6633c03df76d2135  claude" | shasum -a 256 -c && chmod +x claude
+          python3 probe.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: keychain
+          path: out
+          retention-days: 7
