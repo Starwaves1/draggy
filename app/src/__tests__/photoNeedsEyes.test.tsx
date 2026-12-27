@@ -110,7 +110,7 @@ afterEach(() => {
 describe("a photo and a model that cannot see", () => {
   it.each([
     ["pasted", () => paste(photo())],
-    ["dropped", () => fireEvent.drop(field(), { dataTransfer: { files: [photo()] } })],
+    ["dropped", () => fireEvent.drop(field(), { dataTransfer: { types: ["Files"], files: [photo()] } })],
     [
       "picked",
       async () => {
