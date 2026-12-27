@@ -422,6 +422,133 @@ describe("opening a saved chat", () => {
     expect(gap()).toBeLessThanOrEqual(1);
   });
 
+  it("does not go back to following on a scroll event that did not move down", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+    fireEvent.wheel(scroller, { deltaY: -40 });
+    top = 560;
+    fireEvent.scroll(scroller);
+    fireEvent.scroll(scroller);
+
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    grow(1500);
+    expect(top).toBe(560);
+  });
+
+  it("lets go of the end when the scroll event of its last step down comes after the user's wheel", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+    grow(1060);
+    fireEvent.wheel(scroller, { deltaY: -40 });
+    fireEvent.scroll(scroller);
+    grow(1120);
+
+    expect(top).toBe(660);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+  });
+
+  describe("where the browser does not hold the place being read", () => {
+    /** How much higher the first turn is than the others, which are 100 px each. */
+    let extra = 0;
+
+    const laidOut = () => {
+      withLayout();
+      extra = 0;
+      vi.stubGlobal("CSS", { supports: () => false });
+      vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+      const { container } = render(transcript(savedChat("c1")));
+      const scroller = container.querySelector<HTMLElement>(".overflow-y-auto")!;
+      const content = scroller.firstElementChild as HTMLElement;
+      const margin = () => parseFloat(content.style.marginTop) || 0;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const index = [...content.children].findIndex((row) => row.contains(this));
+        if (index < 0) return { top: 0, bottom: 400, height: 400 } as DOMRect;
+        const from = margin() - top + index * 100 + (index ? extra : 0);
+        return { top: from, bottom: from + 100 + (index ? 0 : extra) } as DOMRect;
+      });
+      grow(4000);
+      const rowAt = (index: number) => content.children[index].getBoundingClientRect().top;
+      const growFirst = (by: number) => {
+        extra += by;
+        grow(height + by);
+      };
+      return { scroller, rowAt, growFirst };
+    };
+
+    /** The window reloads with the user this far into a row. */
+    const reloadAt = (row: number, offset: number) => {
+      const stops = [
+        providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+        provideReading(() => ({ chatId: "c1", row, offset })),
+      ];
+      keepPlace();
+      stops.forEach((stop) => stop());
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("goes back to where a reload left the user and holds that place from then on", () => {
+      vi.useFakeTimers();
+      reloadAt(12, 30);
+      const { scroller, rowAt, growFirst } = laidOut();
+      expect(rowAt(12)).toBe(-30);
+      growFirst(540);
+      fireEvent.scroll(scroller);
+      expect(rowAt(12)).toBe(-30);
+
+      // The return is over, and pictures above still load.
+      act(() => vi.advanceTimersByTime(3000));
+      growFirst(300);
+      expect(rowAt(12)).toBe(-30);
+      act(() => vi.advanceTimersByTime(3000));
+      expect((scroller.firstElementChild as HTMLElement).style.marginTop).toBe("");
+      expect(rowAt(12)).toBe(-30);
+    });
+
+    it("stays there when that place is close to the end", () => {
+      reloadAt(35, 30);
+      const { scroller, rowAt, growFirst } = laidOut();
+      growFirst(540);
+      fireEvent.scroll(scroller);
+      growFirst(300);
+      fireEvent.scroll(scroller);
+      expect(rowAt(35)).toBe(-30);
+      expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    });
+
+    it("keeps the turn being read still when one above it grows", () => {
+      const { scroller, rowAt, growFirst } = laidOut();
+      fireEvent.wheel(scroller, { deltaY: -100 });
+      top = 3000;
+      fireEvent.scroll(scroller);
+      expect(rowAt(30)).toBe(0);
+
+      growFirst(540);
+      expect(rowAt(30)).toBe(0);
+      expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    });
+
+    it("still ends at the latest message after the place was held", () => {
+      const { scroller, growFirst } = laidOut();
+      fireEvent.wheel(scroller, { deltaY: -100 });
+      top = 3000;
+      fireEvent.scroll(scroller);
+      growFirst(540);
+
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      grow(height);
+      expect((scroller.firstElementChild as HTMLElement).style.marginTop).toBe("");
+      expect(gap()).toBeLessThanOrEqual(1);
+    });
+  });
+
   it("lets go of the old chat's observer on a switch and on unmount", () => {
     withLayout();
     const { rerender, unmount } = render(transcript(savedChat("c1")));
