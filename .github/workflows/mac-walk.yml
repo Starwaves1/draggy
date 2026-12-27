@@ -46,6 +46,20 @@ jobs:
         working-directory: app
         run: |
           curl -s https://api.github.com/rate_limit | jq -c '"GitHub allows this address \(.rate.limit) calls an hour, \(.rate.remaining) left"'
+          # The guard, as it would answer on a Mac that is not GitHub's, with the real program.
+          mkdir -p ../walks/guard
+          cat > /tmp/guard.mjs <<'EOF'
+          const { whyNot } = await import(`${process.cwd()}/scripts/walk/mac/safe.mjs`);
+          console.log(`${process.argv[3]}: ${whyNot(process.argv[2], process.argv[4] ? undefined : false) || "may start"}`);
+          EOF
+          own="$HOME/Applications/Own.app"; cp -R "$bundle" "$own"; plutil -replace CFBundleIdentifier -string com.draggy.guard-check "$own/Contents/Info.plist"
+          none="$HOME/Applications/Without.app"; cp -R "$own" "$none"
+          LC_ALL=C sed -i '' 's#releases/latest/download/latest-#releases/latest/download/nothing#g' "$none/Contents/MacOS/draggy"
+          { node /tmp/guard.mjs "$bundle/Contents/MacOS/draggy" "normal build, somebody's Mac"
+            node /tmp/guard.mjs "$own/Contents/MacOS/draggy" "own identifier, updater address"
+            node /tmp/guard.mjs "$none/Contents/MacOS/draggy" "own identifier, no updater address"
+            node /tmp/guard.mjs ../draggy-app/draggy "program without an app"
+            node /tmp/guard.mjs "$bundle/Contents/MacOS/draggy" "normal build, GitHub's Mac" github; } | tee ../walks/guard/said.txt
           failed=0
           while read -r name; do
             # What the page remembers lies outside the walk's own folder, so the walk before would leave it behind.
