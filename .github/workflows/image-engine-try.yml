@@ -1,0 +1,62 @@
+name: Image engine try
+# Builds the image engine for macOS 14 as a trial and starts it. It publishes nothing.
+on:
+  push:
+    branches: [image-engine-try-*]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: build and try on macOS 15
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          t=$SECONDS
+          bash build-sd-mac.sh own 2>&1 | tail -n 60
+          mkdir -p out && echo "build took $((SECONDS-t)) s with $(xcodebuild -version | tr '\n' ' ')" | tee out/result.txt
+      - name: Try
+        if: "!cancelled()"
+        run: bash probe.sh "$(ls own/*.zip 2>/dev/null)" out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: own-build
+          path: own
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: result-15
+          path: out
+          retention-days: 7
+  newest:
+    name: try on macOS 26
+    needs: build
+    if: "!cancelled()"
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: own-build
+          path: own
+      - run: bash probe.sh "$(ls own/*.zip 2>/dev/null)" out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: result-26
+          path: out
+          retention-days: 7
