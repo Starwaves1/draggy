@@ -46,7 +46,7 @@ const TEMPLATE_URL: &str = "draggy-ai://apply-template";
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 const QUEUE: usize = 32;
 const DEV_ORIGIN: &str = "http://127.0.0.1:5173";
-const DEFAULT_ENGINE_PORT: u16 = 11435;
+const DEFAULT_ENGINE_PORT: u16 = 21435;
 const DRAGGY_AI_SOURCES: [&str; 2] = ["draggy-ai:", "http://draggy-ai.localhost"];
 
 /// What the renderer needs to reach the gateway.

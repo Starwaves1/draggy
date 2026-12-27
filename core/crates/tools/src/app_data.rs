@@ -3,8 +3,9 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// The folder name Electron-era installs used under `%APPDATA%`.
-const APP_FOLDER: &str = "Draggy";
+/// The test app's own folder. The installed Draggy keeps its data in `INSTALLED_FOLDER` beside it.
+pub(crate) const APP_FOLDER: &str = "Draggy Try";
+pub(crate) const INSTALLED_FOLDER: &str = "Draggy";
 
 /// `%APPDATA%\Draggy`. On Windows a missing `APPDATA` is an error: guessing another folder would start a
 /// fresh, empty profile beside the real one.

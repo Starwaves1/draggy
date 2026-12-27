@@ -34,7 +34,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "gguf:cancel-download" => cancel_download);
 }
 
-const DEFAULT_PORT: u16 = 11435;
+const DEFAULT_PORT: u16 = 21435;
 /// Counts model starts, so only the newest one reports its phases.
 static STARTS: LazyLock<Arc<AtomicU64>> = LazyLock::new(Arc::default);
 

@@ -84,7 +84,7 @@ pub fn drives() -> Vec<Drive> {
 pub fn volume_for(preferred: &Path) -> PathBuf {
     if preferred.file_name().is_some_and(|name| name == "models")
         && let Some(parent) = preferred.parent()
-        && parent.file_name().is_some_and(|name| name == "Draggy")
+        && parent.file_name().is_some_and(|name| name == "Draggy Try")
         && let Some(root) = parent.parent()
     {
         return root.to_path_buf();
@@ -152,7 +152,7 @@ mod tests {
     fn a_chosen_folder_outside_home_is_added_and_planned() {
         let home = tempfile::tempdir().expect("home");
         let second = tempfile::tempdir().expect("second");
-        let chosen = second.path().join("Draggy").join("models");
+        let chosen = second.path().join("Draggy Try").join("models");
         let drives = with_folder(
             vec![Drive {
                 volume: home.path().to_path_buf(),
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn a_folder_under_home_is_not_added_twice() {
         let home = PathBuf::from("/home/user");
-        let chosen = home.join("Draggy").join("models");
+        let chosen = home.join("Draggy Try").join("models");
         let drives = with_folder(
             vec![Drive {
                 volume: home,

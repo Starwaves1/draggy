@@ -83,7 +83,7 @@ fn models_folder_in(picked: &Path) -> PathBuf {
     {
         picked.to_path_buf()
     } else {
-        picked.join("Draggy").join("models")
+        picked.join("Draggy Try").join("models")
     }
 }
 

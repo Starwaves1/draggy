@@ -188,7 +188,7 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     });
     let mut window =
         tauri::webview::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App(page.into()))
-            .title("Draggy")
+            .title("Draggy Try")
             .inner_size(1200.0, 800.0)
             .min_inner_size(min_width, min_height)
             .data_directory(profile)

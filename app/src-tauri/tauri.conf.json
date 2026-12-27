@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Draggy",
+  "productName": "Draggy Try",
   "version": "../package.json",
-  "identifier": "com.draggy.app",
+  "identifier": "com.draggy.try",
   "build": {
     "devUrl": "http://127.0.0.1:5173",
     "frontendDist": "../dist",

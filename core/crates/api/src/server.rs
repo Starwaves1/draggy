@@ -76,7 +76,7 @@ use crate::store::{Store, Stored};
 pub const HOST: &str = "127.0.0.1";
 
 /// The port used when the caller does not choose one.
-pub const DEFAULT_PORT: u16 = 11500;
+pub const DEFAULT_PORT: u16 = 21500;
 
 /// Largest body an agent-mode request may have. A conversation, not a file upload.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;

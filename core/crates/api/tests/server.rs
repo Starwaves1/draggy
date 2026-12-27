@@ -213,7 +213,7 @@ fn local(method: &str, path: &str, body: &str) -> Request<Body> {
         method,
         path,
         &[
-            ("host", "127.0.0.1:11500"),
+            ("host", "127.0.0.1:21500"),
             ("authorization", &auth),
             ("content-type", "application/json"),
         ],
@@ -362,7 +362,7 @@ async fn refuses_without_the_key_and_from_web_pages_even_with_it() {
         request(
             "POST",
             "/v1/chat/completions",
-            &[("host", "127.0.0.1:11500")],
+            &[("host", "127.0.0.1:21500")],
             HELLO,
         ),
     )
@@ -374,7 +374,7 @@ async fn refuses_without_the_key_and_from_web_pages_even_with_it() {
             "POST",
             "/v1/chat/completions",
             &[
-                ("host", "127.0.0.1:11500"),
+                ("host", "127.0.0.1:21500"),
                 ("authorization", &auth),
                 ("origin", "https://example.com"),
             ],
@@ -397,7 +397,7 @@ async fn refuses_a_request_that_names_another_host() {
         request(
             "POST",
             "/v1/chat/completions",
-            &[("host", "attacker.example:11500"), ("authorization", &auth)],
+            &[("host", "attacker.example:21500"), ("authorization", &auth)],
             HELLO,
         ),
     )
@@ -651,7 +651,7 @@ fn the_socket_is_meant_for_loopback_only_and_a_taken_port_says_so() {
     let taken = std::io::Error::from(std::io::ErrorKind::AddrInUse);
     assert_eq!(
         listen_failure(&taken, PORT),
-        "Port 11500 is already in use."
+        "Port 21500 is already in use."
     );
     assert_eq!(
         listen_failure(&std::io::Error::other("no route"), PORT),
@@ -767,7 +767,7 @@ fn the_key_never_reaches_the_logs() {
             let app = router(PORT, Scripted::failing("Out of memory."), env());
             let _ = send(
                 app.clone(),
-                request("GET", "/v1/models", &[("host", "127.0.0.1:11500")], ""),
+                request("GET", "/v1/models", &[("host", "127.0.0.1:21500")], ""),
             )
             .await;
             let _ = send(
@@ -776,7 +776,7 @@ fn the_key_never_reaches_the_logs() {
                     "POST",
                     "/v1/chat/completions",
                     &[
-                        ("host", "127.0.0.1:11500"),
+                        ("host", "127.0.0.1:21500"),
                         ("authorization", "Bearer wrong-key-value"),
                     ],
                     HELLO,
@@ -788,7 +788,7 @@ fn the_key_never_reaches_the_logs() {
                 request(
                     "POST",
                     "/v1/chat/completions",
-                    &[("host", "127.0.0.1:11500"), ("authorization", &auth)],
+                    &[("host", "127.0.0.1:21500"), ("authorization", &auth)],
                     "{not json",
                 ),
             )

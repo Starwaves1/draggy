@@ -146,7 +146,7 @@ fn beside(here: &Path) -> Vec<PathBuf> {
 fn installed() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     let places = {
-        let bundle = Path::new("Applications/Draggy.app/Contents/Resources");
+        let bundle = Path::new("Applications/Draggy Try.app/Contents/Resources");
         let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
         std::iter::once(Path::new("/").join(bundle))
             .chain(home.map(|home| PathBuf::from(home).join(bundle)))
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(
             places.first(),
             Some(&PathBuf::from(
-                "/Applications/Draggy.app/Contents/Resources"
+                "/Applications/Draggy Try.app/Contents/Resources"
             ))
         );
     }

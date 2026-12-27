@@ -298,7 +298,7 @@ mod platform {
                 path: if system {
                     default.clone()
                 } else {
-                    drive.volume.join("Draggy").join("models")
+                    drive.volume.join("Draggy Try").join("models")
                 },
                 speed,
                 system,
@@ -417,7 +417,7 @@ mod platform {
             seen.push(&mount.device);
             let (speed, external) = probe(&mount.device);
             found.push(Candidate {
-                path: mount.point.join("Draggy").join("models"),
+                path: mount.point.join("Draggy Try").join("models"),
                 speed,
                 system: false,
                 external,
@@ -491,7 +491,7 @@ mod platform {
             let volume = entry.path();
             let (speed, external) = probe(&volume);
             found.push(Candidate {
-                path: volume.join("Draggy").join("models"),
+                path: volume.join("Draggy Try").join("models"),
                 speed,
                 system: false,
                 external,

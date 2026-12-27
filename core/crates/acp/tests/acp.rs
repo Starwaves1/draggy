@@ -793,7 +793,7 @@ fn without_the_sandbox_every_command_asks_in_every_mode_but_plan() {
 #[test]
 fn a_never_allow_rule_refuses_a_command_without_asking_in_yolo() {
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     std::fs::create_dir(&folder).expect("data folder");
     let settings = json!({"permissionRules": [
         {"id": "r", "effect": "deny", "kind": "command", "value": "echo"}
@@ -898,7 +898,7 @@ fn vm_files_and_launcher() -> Option<(String, String)> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn install_from(files: &str, launcher: &str, data: &Path) {
     use draggy_tools::vm::setup::Download;
-    let dir = data.join("Draggy").join("sandbox").join("vm");
+    let dir = data.join("Draggy Try").join("sandbox").join("vm");
     #[cfg(target_os = "linux")]
     let setup = draggy_tools::vm::linux::Setup::new(
         dir,
@@ -1001,7 +1001,7 @@ fn once_installed_commands_run_in_the_vm_in_every_mode() {
 fn git_notices_reach_the_editor_as_agent_text() {
     let dir = project();
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     std::fs::create_dir(&folder).expect("data folder");
     let record = json!({"flagged": ["planted/.git"], "closed": true});
     let key = shown(dir.path()).to_string_lossy().into_owned();
@@ -1091,7 +1091,7 @@ const NO_CHOICE: [(&str, &str); 3] = [
 #[test]
 fn hooks_and_rules_that_cannot_be_read_block_every_call_until_they_can() {
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     let dir = project();
     let write = || Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"}));
     let provider = MockProvider::start(vec![
@@ -1145,7 +1145,7 @@ fn hooks_and_rules_that_cannot_be_read_block_every_call_until_they_can() {
 /// Saves the app's settings with these hooks, and `dir` as a project whose hooks file is trusted by `digest`.
 #[cfg(unix)]
 fn save_hooks(data: &Path, dir: &Path, hooks: &Value, digest: &str) {
-    let folder = data.join("Draggy");
+    let folder = data.join("Draggy Try");
     std::fs::create_dir_all(&folder).expect("data folder");
     let storage = draggy_storage::Storage::open(&folder).expect("storage");
     let project = draggy_storage::Workspace {
@@ -1281,7 +1281,7 @@ fn a_session_start_hook_runs_once_and_a_loaded_session_still_knows_what_it_said(
 fn a_session_start_hook_runs_on_the_first_prompt_whose_hooks_can_be_read() {
     let data = tempfile::tempdir().expect("temp dir");
     let dir = project();
-    let database = data.path().join("Draggy/draggy.db");
+    let database = data.path().join("Draggy Try/draggy.db");
     std::fs::create_dir_all(database.parent().expect("folder")).expect("data folder");
     std::fs::write(&database, "not a database ".repeat(400)).expect("damaged database");
     let replies = ["One.", "Two.", "Three.", "Four."].map(Reply::text);
@@ -1373,7 +1373,7 @@ fn without_a_provider_the_running_apps_local_api_answers() {
         .and_then(|rest| rest.split('/').next())
         .expect("port");
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     std::fs::create_dir(&folder).expect("data folder");
     if !save_key(&folder, "__draggy_api_server", "local-key") {
         return;
@@ -1425,7 +1425,7 @@ fn without_a_provider_the_running_apps_local_api_answers() {
 fn a_provider_added_in_the_app_is_reached_with_its_saved_key() {
     let provider = MockProvider::start(vec![Reply::text("Done.")]);
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     std::fs::create_dir(&folder).expect("data folder");
     if !save_key(&folder, "provider:openai", "sk-saved") {
         return;
@@ -1492,8 +1492,8 @@ fn without_a_provider_or_the_app_the_session_says_what_to_do() {
     );
     assert_eq!(answer["error"]["code"], AUTH_REQUIRED, "{answer}");
     assert_eq!(editor.finish(), Some(0));
-    assert!(!data.path().join("Draggy").join("draggy.db").exists());
-    assert!(!data.path().join("Draggy").join("secrets.bin").exists());
+    assert!(!data.path().join("Draggy Try").join("draggy.db").exists());
+    assert!(!data.path().join("Draggy Try").join("secrets.bin").exists());
 }
 
 const AUTH_REQUIRED: i64 = -32000;
@@ -1623,7 +1623,7 @@ fn initialize_offers_terminal_setup_and_authenticate_checks_it() {
     assert_eq!(wrong.finish(), Some(0));
     for untouched in ["draggy.db", "secrets.bin", "acp.json"] {
         assert!(
-            !data.path().join("Draggy").join(untouched).exists(),
+            !data.path().join("Draggy Try").join(untouched).exists(),
             "{untouched}"
         );
     }
@@ -1634,7 +1634,7 @@ fn initialize_offers_terminal_setup_and_authenticate_checks_it() {
 fn setup_saves_a_key_the_next_session_sends_and_keeps_the_others() {
     let provider = MockProvider::start(vec![Reply::text("Set up.")]);
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     std::fs::create_dir(&folder).expect("data folder");
     if !save_key(&folder, "provider:anthropic", "sk-ant-kept") {
         return;
@@ -1693,7 +1693,7 @@ fn setup_saves_a_key_the_next_session_sends_and_keeps_the_others() {
 #[test]
 fn setup_can_choose_the_app_and_saves_no_key() {
     let data = tempfile::tempdir().expect("temp dir");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     let appdata = data.path().to_str().expect("utf-8");
     let ran = setup(appdata, "1\nqwen\n");
     assert_eq!(ran.code, Some(0), "{}{}", ran.stdout, ran.stderr);
@@ -1722,7 +1722,7 @@ fn setup_stopped_early_fails_and_writes_nothing() {
     let ran = setup(appdata, "2\nopenai\n");
     assert_eq!(ran.code, Some(1), "{}{}", ran.stdout, ran.stderr);
     assert!(ran.stderr.contains("Setup stopped"), "{}", ran.stderr);
-    assert!(!data.path().join("Draggy").exists());
+    assert!(!data.path().join("Draggy Try").exists());
 }
 
 /// The editor sees every mode, starts in `--mode`, and a switch holds from the next prompt: turbo writes without a
@@ -1920,7 +1920,7 @@ fn the_editor_picks_the_model_of_the_next_prompt() {
 fn a_session_saved_by_one_process_loads_in_the_next_apart_from_the_apps_chats() {
     let data = tempfile::tempdir().expect("temp dir");
     let appdata = data.path().to_str().expect("utf-8");
-    let folder = data.path().join("Draggy");
+    let folder = data.path().join("Draggy Try");
     let sessions = folder.join("acp-sessions");
     let dir = project();
     let provider = MockProvider::start(vec![

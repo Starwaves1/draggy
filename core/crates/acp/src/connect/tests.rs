@@ -247,7 +247,7 @@ fn a_port_outside_the_user_range_is_the_apps_default() {
     let connected = run.connect(&data, &[]).expect("connected");
     assert_eq!(
         connected.target.connection.base_url,
-        "http://127.0.0.1:11500/v1"
+        "http://127.0.0.1:21500/v1"
     );
 }
 

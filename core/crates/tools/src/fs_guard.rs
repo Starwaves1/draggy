@@ -1,6 +1,7 @@
 //! The path policy behind every file tool: a path is resolved, symlinks followed, and checked against the folders the
 //! conversation was given. Refusal messages are the ones the model reads back.
 
+use crate::app_data::{APP_FOLDER, INSTALLED_FOLDER};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -287,6 +288,14 @@ impl Guard {
             protected: protected
                 .into_iter()
                 .filter(|path| !path.as_os_str().is_empty())
+                // The test app's tools may not touch the installed Draggy's data either.
+                .flat_map(|path| {
+                    let installed = path
+                        .file_name()
+                        .is_some_and(|name| name == APP_FOLDER)
+                        .then(|| path.with_file_name(INSTALLED_FOLDER));
+                    std::iter::once(path).chain(installed)
+                })
                 .map(|path| resolve_path(&path))
                 .collect(),
         }
@@ -856,5 +865,23 @@ mod tests {
         assert!(!may(&guard, &data.join("chats"), "one/hello.txt"));
         assert!(guard.scope(&own).allows(&own.join("hello.txt")));
         assert!(!guard.scope(&data).allows(&own.join("hello.txt")));
+    }
+
+    #[test]
+    fn the_test_app_stays_out_of_the_installed_draggy() {
+        let base = tempfile::tempdir().unwrap();
+        let ours = crate::app_data::data_dir(Some(base.path().into())).unwrap();
+        assert_eq!(ours, base.path().join("Draggy Try"));
+        let installed = base.path().join("Draggy");
+        fs::create_dir_all(&installed).unwrap();
+        fs::write(installed.join("draggy.db"), "x").unwrap();
+        let guard = Guard::new([ours]);
+        assert!(!may(&guard, &installed, "draggy.db"));
+        assert!(
+            !guard
+                .scope(base.path())
+                .allows(&installed.join("draggy.db"))
+        );
+        assert!(may(&guard, base.path(), "project.txt"));
     }
 }

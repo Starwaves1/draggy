@@ -294,7 +294,7 @@ pub fn default_dir(volume: &Path, repo: &str) -> PathBuf {
     {
         volume.to_path_buf()
     } else {
-        volume.join("Draggy").join("models")
+        volume.join("Draggy Try").join("models")
     };
     models.join(repo.replace('/', "--"))
 }

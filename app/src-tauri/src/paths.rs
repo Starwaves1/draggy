@@ -8,7 +8,7 @@ pub use draggy_tools::app_data::data_dir;
 
 /// Names the app answered to before, tried in order. Both spellings because only case-sensitive
 /// platforms tell them apart.
-const LEGACY_APP_NAMES: [&str; 2] = ["localai", "LocalAI"];
+const LEGACY_APP_NAMES: [&str; 0] = [];
 
 /// The file proving the app stored something. Emptiness is no test: Electron writes its own profile
 /// scaffolding into the folder as it starts.

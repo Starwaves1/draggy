@@ -33,17 +33,9 @@ enum State {
 }
 
 #[cfg(target_os = "macos")]
-const MAC_LINK: &str = "/usr/local/bin/draggy";
-
-#[cfg(target_os = "macos")]
 fn spot() -> Option<Spot> {
-    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let folder = program.parent()?;
-    let target = folder.join("draggy");
-    (folder.ends_with("Contents/MacOS") && target.is_file()).then(|| Spot {
-        link: PathBuf::from(MAC_LINK),
-        target,
-    })
+    // The link in /usr/local/bin belongs to the installed Draggy, so the test app offers none.
+    None
 }
 
 #[cfg(target_os = "linux")]

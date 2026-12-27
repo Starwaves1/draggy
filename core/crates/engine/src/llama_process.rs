@@ -38,7 +38,7 @@ use crate::platform::Os;
 use crate::server_record;
 
 /// The port a server listens on when the caller names none.
-pub const DEFAULT_PORT: u16 = 11435;
+pub const DEFAULT_PORT: u16 = 21435;
 /// The last stderr lines the reply's failure is worked out from.
 const RECENT_LINES: usize = 40;
 /// The longer tail kept for the crash block in the log.

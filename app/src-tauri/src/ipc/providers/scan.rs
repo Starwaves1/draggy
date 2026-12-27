@@ -18,7 +18,9 @@ use crate::chat_gateway::ChatGateway;
 use crate::ipc::api_server;
 
 /// The local engine's usual port, left out even when it is not running: a model start takes it again.
-const ENGINE_PORT: u16 = 11435;
+const ENGINE_PORT: u16 = 21435;
+/// The installed Draggy's model server and API, which the test app leaves alone.
+const INSTALLED_PORTS: [u16; 2] = [11435, 11500];
 /// A program on this computer accepts a connection in well under a millisecond, but Windows takes two seconds to
 /// report a closed port.
 const CONNECT_LIMIT: Duration = Duration::from_millis(400);
@@ -79,6 +81,7 @@ fn output_of(program: &str, args: &[&str]) -> String {
 pub fn own_ports(app: &AppHandle) -> Vec<u16> {
     let mut ports = app.state::<AppState>().engines.ports();
     ports.push(ENGINE_PORT);
+    ports.extend(INSTALLED_PORTS);
     ports.extend(api_server::running_port());
     let gateway = app.try_state::<ChatGateway>();
     ports.extend(gateway.and_then(|gateway| port_of(&gateway.info().url)));

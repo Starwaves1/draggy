@@ -116,7 +116,7 @@ pub fn open(app: &AppHandle, data_dir: &Path) -> tauri::Result<()> {
         LABEL,
         tauri::WebviewUrl::App("splash.html".into()),
     )
-    .title("Draggy")
+    .title("Draggy Try")
     .inner_size(400.0, 500.0)
     .resizable(false)
     .maximizable(false)

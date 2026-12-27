@@ -25,7 +25,7 @@ const APP_PROVIDER: &str = "draggy-app";
 /// The app's API server settings and the keystore owner of its key, as `ipc/api_server.rs` saves them.
 const API_SETTINGS: &str = "apiServer";
 const API_KEY_OWNER: &str = "__draggy_api_server";
-const DEFAULT_PORT: u16 = 11500;
+const DEFAULT_PORT: u16 = 21500;
 /// The app lists its own agent as a model, and a request for it bypasses the tools an editor's agent needs.
 const AGENT_MODEL: &str = "draggy-agent";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);

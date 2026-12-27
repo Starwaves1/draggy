@@ -1,0 +1,126 @@
+name: Mac try
+
+# Builds the Apple silicon app from a mac-try-<n> branch, for a person to open and try. It publishes nothing.
+# The app is "Draggy Try" (com.draggy.try) with a data folder of its own, so it runs beside an installed Draggy.
+on:
+  push:
+    branches: [mac-try-*]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-try-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Apple silicon app
+    # An Intel Mac is usually free at once, where the wait for an Apple silicon one often ends in a cancelled job. It
+    # builds the arm64 app but cannot start it.
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      TARGET: aarch64-apple-darwin
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: rustup toolchain install
+
+      - run: rustup target add "$TARGET"
+
+      - run: npm ci
+
+      - name: Fetch the pinned sidecars
+        run: bash scripts/fetch-sidecars-unix.sh mac
+
+      - name: Restore the LGPL ffmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('app/scripts/ffmpeg-pin-macos.json', 'app/scripts/build-ffmpeg-mac.sh') }}
+
+      - name: Build the LGPL ffmpeg and ffprobe
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-ffmpeg-mac.sh
+
+      - name: Save the LGPL ffmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      # Releases are 3.0.N and dev builds 3.0.N-dev.R. 3.1.0-try.<n> sorts above them all, so neither feed offers this
+      # app an update, and no feed ever names it, so no installed app is offered this one.
+      - name: Set the version
+        run: |
+          n="${GITHUB_REF_NAME#mac-try-}"
+          case "$n" in "" | *[!0-9]*) echo "::error::the branch must be mac-try-<number>"; exit 1 ;; esac
+          npm version "3.1.0-try.$n" --no-git-tag-version --allow-same-version
+          node scripts/cargo-version.mjs "3.1.0-try.$n"
+          echo "VERSION=3.1.0-try.$n" >> "$GITHUB_ENV"
+          echo "DRAGGY_BUILD=try-$n" >> "$GITHUB_ENV"
+
+      - name: Build the command line tool
+        working-directory: core
+        run: cargo build --release -p draggy-acp --target "$TARGET"
+
+      - name: Build the sandbox launcher
+        working-directory: app/sandbox
+        run: |
+          cargo build --release --target "$TARGET"
+          # The bundle config and stage-sidecars-mac.sh look for it where a native build puts it.
+          mkdir -p target/release
+          cp "target/$TARGET/release/draggy-sandbox" target/release/draggy-sandbox
+
+      - name: Build the Tauri app
+        run: npx tauri build --no-sign --target "$TARGET" --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+
+      - name: Sign ad hoc and package
+        run: |
+          app="src-tauri/target/$TARGET/release/bundle/macos/Draggy Try.app"
+          launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
+          codesign --force --deep --sign - "$app"
+          # --deep gives any code it signs these options, without the entitlement, so the launcher is signed after it.
+          codesign --force --sign - --entitlements sandbox/vz.entitlements "$launcher"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          codesign --verify --strict "$launcher"
+          codesign -d --entitlements - --xml "$launcher" | plutil -convert json -o - - | grep -qF '"com.apple.security.virtualization":true' \
+            || { echo "::error::the sandbox launcher lacks the virtualization entitlement"; exit 1; }
+          mkdir -p dist-tauri
+          zip="dist-tauri/Draggy-Try-$VERSION-macos-arm64.zip"
+          ditto -c -k --keepParent "$app" "$zip"
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+
+      - name: Check the app in the download
+        run: |
+          ditto -x -k "$ZIP" "$RUNNER_TEMP/unzipped"
+          app="$RUNNER_TEMP/unzipped/Draggy Try.app"
+          codesign --verify --deep --strict "$app"
+          for bin in "$app"/Contents/MacOS/* "$app/Contents/Resources/node/node" "$app/Contents/Resources/sandbox/draggy-sandbox"; do
+            [ "$(lipo -archs "$bin")" = arm64 ] || { echo "::error::$bin is not arm64"; exit 1; }
+          done
+          [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = com.draggy.try ] \
+            || { echo "::error::the app has the installed Draggy's identifier"; exit 1; }
+
+      # The app is one zip already, so it is uploaded as it is and unpacks in one step.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: app/${{ env.ZIP }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
