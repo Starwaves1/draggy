@@ -11,7 +11,9 @@ model: think "They want ideas for a rainy weekend. Three will do." say "Here are
 - wait for "Model to start with"
 - click "Continue"
 - click "Continue"
-- wait for "Everything passed"
+// The engine is only for models of Draggy's own, so this person can do without it.
+- wait for "Everything passed" or "Skip this part"
+- click "Skip this part" if it is there
 - click "Open Draggy"
 - type "What can I do on a rainy weekend?" into "Ask anything"
 - press Enter

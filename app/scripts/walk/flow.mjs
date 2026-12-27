@@ -8,6 +8,7 @@ const seconds = (value, otherwise) => (value === undefined ? otherwise : Number(
 
 /** Each step a flow can hold: how it is written, and what it becomes. */
 const STEPS = [
+  ['click "Name" if it is there', step("click TEXT if it is there"), (name) => ({ do: "click", name: text(name), maybe: true })],
   ['click [first|last|2nd|3rd|4th] "Name" [and choose "file"]', step("click (?:(first|last|2nd|3rd|4th) )?TEXT(?: and choose TEXT)?"), (nth, name, file) => ({ do: "click", nth: COUNT[nth?.toLowerCase()], name: text(name), file: text(file) })],
   ['hover [first|last|2nd|3rd|4th] "Text"', step("hover (?:(first|last|2nd|3rd|4th) )?TEXT"), (nth, name) => ({ do: "hover", nth: COUNT[nth?.toLowerCase()], name: text(name) })],
   ['type "Text" [into "Field"]', step("type TEXT(?: into TEXT)?"), (value, field) => ({ do: "type", text: text(value), field: text(field) })],
@@ -15,7 +16,7 @@ const STEPS = [
   ["press Enter (or Escape, Tab, Shift+Enter, Mod+k ...)", step("press (\\S+)"), (key) => ({ do: "press", key })],
   ["scroll up / scroll down", step("scroll (up|down)"), (to) => ({ do: "scroll", to: to.toLowerCase() })],
   ["wait for the answer [up to 60 seconds]", step("wait for the answer(?: up to ([\\d.]+) seconds?)?"), (limit) => ({ do: "answer", limit: seconds(limit, 60) })],
-  ['wait for "Text" [up to 60 seconds]', step("wait for TEXT(?: up to ([\\d.]+) seconds?)?"), (value, limit) => ({ do: "wait", text: text(value), limit: seconds(limit, 30) })],
+  ['wait for "Text" [or "Other text"] [up to 60 seconds]', step("wait for TEXT(?: or TEXT)?(?: up to ([\\d.]+) seconds?)?"), (value, other, limit) => ({ do: "wait", text: text(value), other: text(other), limit: seconds(limit, 30) })],
   ["wait 2 seconds", step("wait ([\\d.]+) seconds?"), (value) => ({ do: "pause", ms: seconds(value) })],
   ['see "Text"', step("see TEXT"), (value) => ({ do: "see", text: text(value) })],
   ['don\'t see "Text"', step("don't see TEXT"), (value) => ({ do: "see", text: text(value), not: true })],

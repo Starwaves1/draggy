@@ -213,10 +213,10 @@ export function installEyes() {
       return { first: first === null || first < 0 ? null : Math.round(first), last: acted ? Math.round(lastChange - acted) : null, movingBefore, still: performance.now() - lastChange > 250 };
     },
     /** Waits for a text, or for an answer to end, and says how long after the last click or key that was. */
-    async until(what, text, limit) {
+    async until(what, texts, limit) {
       const from = performance.now();
       while (performance.now() - from < limit) {
-        const ready = what === "answer" ? answering > acted && !stopButton() : has(text);
+        const ready = what === "answer" ? answering > acted && !stopButton() : texts.some(has);
         if (ready) return { after: Math.round((what === "answer" ? Math.max(answering, lastChange) : performance.now()) - (acted || from)) };
         await new Promise((resolve) => setTimeout(resolve, 30));
       }

@@ -112,7 +112,8 @@ async function until(limit, problem, ready) {
 }
 
 const take = {
-  click: async ({ name, nth, file }) => {
+  click: async ({ name, nth, file, maybe }) => {
+    if (maybe && !(await onScreen()).all.includes(squash(name))) return {};
     const result = await act({ do: "click", ...(await find(name, nth)) });
     if (!file) return result;
     // The Mac's own panel for opening files: go to a folder by its path, then open.
@@ -138,7 +139,7 @@ const take = {
     await ask({ do: "move", ...center(window) });
     return act({ do: "scroll", by: to === "up" ? 600 : -600 });
   },
-  wait: ({ text, limit }) => until(limit, `"${text}" did not appear in ${limit / 1000} s`, ({ all }) => all.includes(squash(text))),
+  wait: ({ text, other = text, limit }) => until(limit, `"${text}" did not appear in ${limit / 1000} s`, ({ all }) => all.includes(squash(text)) || all.includes(squash(other))),
   // A quick answer is over before anybody could see the Stop button, so the model says whether it answered.
   answer: ({ limit }) => until(limit, `no answer, or it had not ended after ${limit / 1000} s`, ({ stop: answering }) => model.asked.length > askedBefore && model.asked.at(-1).told && !answering),
   pause: ({ ms }) => sleep(ms),

@@ -19,6 +19,14 @@ describe("a flow file", () => {
     ]);
   });
 
+  it("reads steps that allow for two outcomes", () => {
+    expect(steps('wait for "Done" or "Skip" up to 5 seconds', 'click "Skip" if it is there', 'wait for "Done"')).toMatchObject([
+      { do: "wait", text: "Done", other: "Skip", limit: 5000 },
+      { do: "click", name: "Skip", maybe: true },
+      { do: "wait", text: "Done", other: undefined, limit: 30_000 },
+    ]);
+  });
+
   it("reads what the model answers", () => {
     const { replies } = readFlow('# Title\nmodel: slowly think "Hm" say "Yes"\nmodel: call read_file {"path":"a"}\nmodel: fail 429\n- look');
     expect(replies).toEqual([{ slow: true, think: "Hm", say: "Yes" }, { call: { name: "read_file", args: { path: "a" } } }, { fail: 429 }]);
