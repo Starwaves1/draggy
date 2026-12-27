@@ -77,7 +77,7 @@ async function find(name, nth, kind) {
     const all = controls.filter((one) => kind !== "field" || one.field);
     const read = kind === "text" ? texts.filter(({ text }) => squash(text).includes(wanted)) : [];
     const hits = read.length ? read : ([(text) => text === wanted, (text) => text.startsWith(wanted), (text) => text.includes(wanted)]
-      .map((test) => all.filter((one) => test(squash(one.name)))).find((found) => found.length) ?? []);
+      .map((test) => all.filter((one) => test(squash(one.name)) || test(squash(one.hint ?? "")))).find((found) => found.length) ?? []);
     const hit = hits.at(nth ?? 0);
     if (hits.length > 1 && nth === undefined) problem = `${hits.length} things are called "${name}", say which: first, 2nd, last`;
     else if (!hit) problem = `nothing called "${name}" is on the screen`;
