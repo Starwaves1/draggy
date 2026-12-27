@@ -1,0 +1,22 @@
+# Start signing in with an account, as far as the maker's page
+start: fresh
+
+- click "Continue"
+- click "Continue"
+- click "A provider or another app"
+- click "Continue"
+- look
+- click "Sign in with Claude"
+- wait 2 seconds
+- look
+- wait 45 seconds
+- look
+- wait 30 seconds
+- look
+- click "Cancel" if it is there
+- wait 2 seconds
+- click "Sign in with ChatGPT"
+- wait 2 seconds
+- look
+- wait 45 seconds
+- look
