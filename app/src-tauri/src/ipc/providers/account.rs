@@ -38,6 +38,7 @@ use tokio::sync::oneshot;
 use self::install::{Disk, Net, fetch_text};
 use self::session::Session;
 use super::{diag, forget, log_failure, store, text};
+use crate::engines::{host_platform, node_platform};
 use crate::ipc::{IpcError, emit};
 
 const CLAUDE: &str = "claude";
@@ -152,7 +153,10 @@ pub(super) async fn sign_out(app: AppHandle, args: Vec<Value>) -> Result<Value, 
             Err(message) => refused(&app, &message),
         });
     }
-    if let (Some(binary), Ok(setup)) = (installed_binary(&root, &Disk), Setup::new(&root, &id)) {
+    if let (Some(binary), Ok(setup)) = (
+        installed_binary(&root, system(), &Disk),
+        Setup::new(&root, &id),
+    ) {
         crate::proc_log::spawned(&binary, &["auth", "logout"]);
         let started = std::time::Instant::now();
         let run = draggy_tools::spawn::exec_hidden(&binary, &["auth", "logout"], |command| {
@@ -290,6 +294,27 @@ fn limits_of(usage: Result<Value, String>) -> Value {
     }
 }
 
+/// Leaves out the accounts whose maker has no program for this computer, so nothing offers a sign-in that cannot work.
+pub(super) fn keep_supported(view: &mut Value, entries: &[CatalogEntry]) {
+    let Some(items) = view.as_array_mut() else {
+        return;
+    };
+    items.retain(|item| {
+        item["kind"] != "account"
+            || entries
+                .iter()
+                .any(|entry| item["id"] == entry.id.as_str() && runs_here(&entry.protocol))
+    });
+}
+
+fn runs_here(protocol: &str) -> bool {
+    if protocol == CODEX {
+        codex::runs_here()
+    } else {
+        asset_for(system(), node_arch(), MUSL).is_some()
+    }
+}
+
 /// Fills the download an account's first sign-in fetches, in bytes; null once the runtime is on disk.
 pub(super) fn fill_downloads(view: &mut Value, entries: &[CatalogEntry]) {
     let Some(items) = view.as_array_mut() else {
@@ -319,10 +344,10 @@ fn download_for(protocol: &str) -> Value {
     if protocol != CLAUDE {
         return Value::Null;
     }
-    if installed_binary(&root, &Disk).is_some() {
+    if installed_binary(&root, system(), &Disk).is_some() {
         return Value::Null;
     }
-    asset_for("win32", node_arch(), false)
+    asset_for(system(), node_arch(), MUSL)
         .map(|asset| json!(asset.size))
         .unwrap_or(Value::Null)
 }
@@ -361,6 +386,9 @@ async fn run_sign_in(app: &AppHandle, id: &str, hosts: &[String]) -> Result<Valu
 
 /// Installs the runtime when it is missing, reporting its progress; an install that is running is shared.
 async fn install(app: &AppHandle, id: &str, root: &str) -> Result<String, String> {
+    if !runs_here(CLAUDE) {
+        return Err("Anthropic has no Claude Code for this kind of computer.".to_owned());
+    }
     let root = root.to_owned();
     let owner = id.to_owned();
     let progress_app = app.clone();
@@ -375,15 +403,15 @@ async fn install(app: &AppHandle, id: &str, root: &str) -> Result<String, String
             );
         };
         let release = latest_release()
-            .filter(|release| release.asset("win32", node_arch(), false).is_some())
+            .filter(|release| release.asset(system(), node_arch(), MUSL).is_some())
             .unwrap_or_else(Release::shipped);
         ensure_release(
             INSTALL.get_or_init(SingleFlight::default),
             &release,
             &root,
-            "win32",
+            system(),
             node_arch(),
-            false,
+            MUSL,
             &mut net,
             &mut disk,
             &mut report,
@@ -413,17 +441,17 @@ pub(crate) fn update_runtimes(app: &AppHandle) {
     let Ok(root) = app_data_root() else {
         return;
     };
-    if installed_binary(&root, &Disk).is_some()
+    if installed_binary(&root, system(), &Disk).is_some()
         && let Some(release) = latest_release()
-        && release.asset("win32", node_arch(), false).is_some()
+        && release.asset(system(), node_arch(), MUSL).is_some()
     {
         let outcome = update(
             INSTALL.get_or_init(SingleFlight::default),
             &release,
             &root,
-            "win32",
+            system(),
             node_arch(),
-            false,
+            MUSL,
             &mut Net,
             &mut Disk,
             &mut |_| {},
@@ -591,15 +619,46 @@ impl Setup {
             .collect();
         let account = account_env(CLAUDE, root, id, &parent, &quiet)
             .map_err(|_| "The account folder is not valid.".to_owned())?;
-        let cwd = work_folder(id, "win32", std::env::var("ProgramData").ok().as_deref(), 0);
         fs::create_dir_all(&account.home)
             .map_err(|_| "The account folder could not be made.".to_owned())?;
-        fs::create_dir_all(&cwd).map_err(|_| "The work folder could not be made.".to_owned())?;
+        let cwd = make_work_folder(id, &account.home)
+            .map_err(|_| "The work folder could not be made.".to_owned())?;
         Ok(Self {
             cwd,
             env: account.env,
         })
     }
+}
+
+#[cfg(windows)]
+fn make_work_folder(id: &str, _home: &str) -> std::io::Result<String> {
+    let folder = work_folder(
+        id,
+        system(),
+        std::env::var("ProgramData").ok().as_deref(),
+        0,
+    );
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+/// The folder is in /tmp, which every user of the computer can write to, so it must be this user's own and closed to
+/// the others. `home` was just made by this process and says who the user is.
+#[cfg(unix)]
+fn make_work_folder(id: &str, home: &str) -> std::io::Result<String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let uid = fs::metadata(home)?.uid();
+    let folder = work_folder(id, system(), None, uid);
+    match fs::DirBuilder::new().mode(0o700).create(&folder) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    let found = fs::symlink_metadata(&folder)?;
+    if !found.is_dir() || found.uid() != uid {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+    Ok(folder)
 }
 
 /// The arguments of a utility process: the runtime's flags, then any extras.
@@ -613,7 +672,7 @@ fn process_args(extra: &[&str]) -> Vec<String> {
 }
 
 fn installed_or_previous(root: &str) -> Option<String> {
-    installed_binary(root, &Disk).or_else(|| previous_binary(root, &Disk))
+    installed_binary(root, system(), &Disk).or_else(|| previous_binary(root, system(), &Disk))
 }
 
 /// Asks the runtime who is signed in. Anything unreadable counts as signed out, as the reference does.
@@ -752,10 +811,19 @@ fn app_data_root() -> Result<String, String> {
         .map(|dir| dir.to_string_lossy().into_owned())
 }
 
+/// Whether this build runs on musl, where Claude Code needs its own build.
+const MUSL: bool = cfg!(target_env = "musl");
+
+/// Node's name for this system, as the makers name their builds.
+fn system() -> &'static str {
+    node_platform(host_platform().os)
+}
+
 fn node_arch() -> &'static str {
     match std::env::consts::ARCH {
         "aarch64" => "arm64",
-        _ => "x64",
+        "x86_64" => "x64",
+        other => other,
     }
 }
 
@@ -820,6 +888,57 @@ mod tests {
             signed_in,
             json!({ "signedIn": true, "email": "a@b.c", "plan": "max" })
         );
+    }
+
+    #[test]
+    fn the_downloads_are_the_builds_for_this_system() {
+        let name = match std::env::consts::OS {
+            "windows" => "win32",
+            "macos" => "darwin",
+            other => other,
+        };
+        let claude = asset_for(system(), node_arch(), MUSL).expect("claude");
+        assert!(claude.url.contains(&format!("/{name}-")), "{}", claude.url);
+        assert_eq!(claude.name.ends_with(".exe"), cfg!(windows));
+        assert!(codex::runs_here());
+    }
+
+    #[test]
+    fn only_accounts_that_work_here_are_offered() {
+        let bundled = draggy_providers::catalog::active_catalog();
+        let mut view = json!([
+            { "id": "claude", "kind": "account" },
+            { "id": "chatgpt", "kind": "account" },
+            { "id": "unknown", "kind": "account" },
+            { "id": "openai", "kind": "cloud" },
+        ]);
+        keep_supported(&mut view, bundled.entries());
+        let ids: Vec<&str> = view
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        assert_eq!(ids, ["claude", "chatgpt", "openai"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_work_folder_is_closed_to_other_users_and_never_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path().to_string_lossy().into_owned();
+        let id = format!("test-{}", std::process::id());
+        let folder = make_work_folder(&id, &home).expect("made");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("opened");
+        assert_eq!(make_work_folder(&id, &home).expect("again"), folder);
+        let mode = fs::metadata(&folder).expect("folder").permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        fs::remove_dir(&folder).expect("removed");
+        std::os::unix::fs::symlink(&home, &folder).expect("link");
+        let refused = make_work_folder(&id, &home);
+        fs::remove_file(&folder).expect("removed");
+        assert!(refused.is_err());
     }
 
     #[test]

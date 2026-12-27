@@ -5,9 +5,12 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use draggy_engine::binary_manager::make_executable;
 use draggy_providers::http::{ByteStream, TransportError};
 use draggy_providers::install_fs::{Download, FileView, InstallFs};
 use sha2::{Digest, Sha256};
+
+use crate::engines::host_platform;
 
 pub struct Disk;
 
@@ -60,8 +63,9 @@ impl InstallFs for Disk {
         )
     }
 
-    /// Windows runs any file with an executable extension, so there is nothing to set.
-    fn set_executable(&mut self, _path: &str) {}
+    fn set_executable(&mut self, path: &str) {
+        let _ = make_executable(Path::new(path), host_platform().os);
+    }
 }
 
 /// Streams a body with the app's HTTP client. The installer runs on a blocking thread, so waiting here is fine.
@@ -132,5 +136,21 @@ impl ByteStream for Body {
 
     fn cancel(&mut self) {
         self.response = None;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_downloaded_program_can_be_started() {
+        let folder = tempfile::tempdir().expect("folder");
+        let program = folder.path().join("program").to_string_lossy().into_owned();
+        Disk.write_file(&program, b"#!/bin/sh\nexit 7\n");
+        assert!(std::process::Command::new(&program).status().is_err());
+        Disk.set_executable(&program);
+        let status = std::process::Command::new(&program).status().expect("ran");
+        assert_eq!(status.code(), Some(7));
     }
 }

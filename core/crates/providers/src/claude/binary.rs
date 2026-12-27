@@ -161,17 +161,21 @@ fn asset_at(
     };
     let target = format!("{platform}-{arch}{suffix}");
     let (_, sha256, size) = table.iter().find(|(name, _, _)| *name == target)?;
-    let name = if platform == "win32" {
-        "claude.exe"
-    } else {
-        "claude"
-    };
+    let name = program(platform);
     Some(Asset {
         name: name.to_owned(),
         url: format!("{RELEASES}/{version}/{target}/{name}"),
         sha256: (*sha256).to_owned(),
         size: *size,
     })
+}
+
+fn program(platform: &str) -> &'static str {
+    if platform == "win32" {
+        "claude.exe"
+    } else {
+        "claude"
+    }
 }
 
 fn bin_dir(app_data: &str) -> String {
@@ -194,36 +198,44 @@ fn version_dir(app_data: &str, version: &str) -> String {
         .into_owned()
 }
 
-fn executable_in(dir: &str, files: &dyn FileView) -> Option<String> {
-    ["claude.exe", "claude"]
-        .iter()
-        .map(|name| Path::new(dir).join(name).to_string_lossy().into_owned())
-        .find(|file| files.exists(file))
+/// Another system's build does not count: early versions put the Windows one on every computer.
+fn executable_in(dir: &str, platform: &str, files: &dyn FileView) -> Option<String> {
+    let file = Path::new(dir)
+        .join(program(platform))
+        .to_string_lossy()
+        .into_owned();
+    files.exists(&file).then_some(file)
 }
 
 /// The latest installed version at or past the pin, or None. An older one only answers until the pin downloads.
-pub fn installed_version(app_data: &str, files: &dyn FileView) -> Option<String> {
+pub fn installed_version(app_data: &str, platform: &str, files: &dyn FileView) -> Option<String> {
     files
         .list(&bin_dir(app_data))?
         .into_iter()
         .filter(|name| is_version(name) && !newer(VERSION, name))
-        .filter(|name| executable_in(&version_dir(app_data, name), files).is_some())
+        .filter(|name| executable_in(&version_dir(app_data, name), platform, files).is_some())
         .reduce(|best, name| if newer(&name, &best) { name } else { best })
 }
 
 /// The installed executable at or past the pin, or None.
-pub fn installed_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
-    let version = installed_version(app_data, files)?;
-    executable_in(&version_dir(app_data, &version), files)
+pub fn installed_binary(app_data: &str, platform: &str, files: &dyn FileView) -> Option<String> {
+    let version = installed_version(app_data, platform, files)?;
+    executable_in(&version_dir(app_data, &version), platform, files)
 }
 
 /// An earlier pin's binary, still able to say who is signed in until the new one has downloaded.
-pub fn previous_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
+pub fn previous_binary(app_data: &str, platform: &str, files: &dyn FileView) -> Option<String> {
     let bin = bin_dir(app_data);
     let dirs = files.list(&bin)?;
     dirs.iter()
         .filter(|name| name.as_str() != VERSION && !name.ends_with(".part"))
-        .find_map(|dir| executable_in(&Path::new(&bin).join(dir).to_string_lossy(), files))
+        .find_map(|dir| {
+            executable_in(
+                &Path::new(&bin).join(dir).to_string_lossy(),
+                platform,
+                files,
+            )
+        })
 }
 
 /// Resolves to the executable, downloading and verifying it first if needed. Callers at once share one install: a
@@ -240,7 +252,7 @@ pub fn ensure(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Option<String>, RuntimeUnavailable> {
-    if let Some(existing) = installed_binary(app_data, fs) {
+    if let Some(existing) = installed_binary(app_data, platform, fs) {
         return Ok(Some(existing));
     }
     flight.run(app_data, || {
@@ -271,7 +283,7 @@ pub fn ensure_release(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Option<String>, RuntimeUnavailable> {
-    if let Some(existing) = installed_binary(app_data, fs) {
+    if let Some(existing) = installed_binary(app_data, platform, fs) {
         return Ok(Some(existing));
     }
     flight.run(app_data, || {
@@ -303,12 +315,12 @@ pub fn update(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Option<String>, RuntimeUnavailable> {
-    let current = installed_version(app_data, fs);
+    let current = installed_version(app_data, platform, fs);
     if current
         .as_deref()
         .is_some_and(|current| !newer(&release.version, current))
     {
-        return Ok(installed_binary(app_data, fs));
+        return Ok(installed_binary(app_data, platform, fs));
     }
     flight.run(app_data, || {
         install_version(
@@ -434,7 +446,7 @@ fn install_version(
             fs.remove_tree(&Path::new(&parent).join(&old).to_string_lossy());
         }
     }
-    Ok(executable_in(&dir, fs))
+    Ok(executable_in(&dir, platform, fs))
 }
 
 #[cfg(test)]
@@ -550,7 +562,7 @@ mod tests {
             ))
         );
         assert!(!fs.has_tree(&install_dir(APP)));
-        assert!(installed_binary(APP, &fs).is_none());
+        assert!(installed_binary(APP, "linux", &fs).is_none());
     }
 
     #[test]
@@ -664,16 +676,47 @@ mod tests {
         fs.write_file(&format!("{APP}/claude/bin/2.1.200/claude"), b"old");
         fs.make_dir(&format!("{APP}/claude/bin/2.1.300.part"));
         assert_eq!(
-            previous_binary(APP, &fs),
+            previous_binary(APP, "linux", &fs),
             Some(joined(APP, &["claude", "bin", "2.1.200", "claude"]))
         );
-        assert_eq!(installed_binary(APP, &fs), None);
+        assert_eq!(installed_binary(APP, "linux", &fs), None);
         fs.make_dir(&install_dir(APP));
         fs.write_file(&format!("{}/claude", install_dir(APP)), b"new");
         assert_eq!(
-            installed_binary(APP, &fs),
+            installed_binary(APP, "linux", &fs),
             Some(joined(&install_dir(APP), &["claude"]))
         );
+    }
+
+    #[test]
+    fn a_windows_build_on_another_system_is_replaced_and_never_started() {
+        let bytes = b"claude binary".to_vec();
+        let sha = sha256_hex(&bytes);
+        let windows = format!("{}/claude.exe", install_dir(APP));
+        let mut fs = MemFs::default();
+        fs.write_file(&windows, b"for windows");
+        assert_eq!(installed_binary(APP, "darwin", &fs), None);
+        assert_eq!(previous_binary(APP, "darwin", &fs), None);
+        assert!(installed_binary(APP, "win32", &fs).is_some());
+        let mut download = ChunkedDownload {
+            chunks: vec![bytes],
+            ..ChunkedDownload::default()
+        };
+        let installed = ensure(
+            &SingleFlight::default(),
+            &[("darwin-arm64", sha.as_str(), 13_u64)],
+            APP,
+            "darwin",
+            "arm64",
+            false,
+            &mut download,
+            &mut fs,
+            &mut |_| {},
+        );
+        let binary = joined(&install_dir(APP), &["claude"]);
+        assert_eq!(installed, Ok(Some(binary.clone())));
+        assert!(fs.is_executable(&binary));
+        assert!(!fs.exists(&windows));
     }
 
     #[test]
@@ -737,8 +780,11 @@ mod tests {
         );
         let binary = joined(APP, &["claude", "bin", "9.0.0", "claude"]);
         assert_eq!(updated, Ok(Some(binary.clone())));
-        assert_eq!(installed_version(APP, &fs).as_deref(), Some("9.0.0"));
-        assert_eq!(installed_binary(APP, &fs), Some(binary.clone()));
+        assert_eq!(
+            installed_version(APP, "linux", &fs).as_deref(),
+            Some("9.0.0")
+        );
+        assert_eq!(installed_binary(APP, "linux", &fs), Some(binary.clone()));
         assert!(!fs.exists(&format!("{}/claude", install_dir(APP))));
 
         // The same release again downloads nothing.

@@ -9,6 +9,7 @@ use std::process::Stdio;
 use std::sync::{OnceLock, PoisonError};
 use std::time::Duration;
 
+use draggy_engine::binary_manager::{Extractor, TarExtractor};
 use draggy_providers::account::env::account_env;
 use draggy_providers::account::limits::codex_limits;
 use draggy_providers::account::supervisor::RuntimeUnavailable;
@@ -31,7 +32,10 @@ use tokio::sync::oneshot;
 
 use super::super::diag;
 use super::install::{Disk, Net};
-use super::{PROGRESS, SignInError, UNKNOWN, UTILITY_MS, app_data_root, node_arch, open_sign_in};
+use super::{
+    PROGRESS, SignInError, UNKNOWN, UTILITY_MS, app_data_root, node_arch, open_sign_in, system,
+};
+use crate::engines::{RUNNER, host_platform};
 use crate::ipc::emit;
 
 const CODEX: &str = "codex";
@@ -92,7 +96,7 @@ pub(super) async fn sign_in(
 
 /// The status a page shows; never installs, since opening a page is no reason to fetch the runtime.
 pub(super) async fn status(root: &str, id: &str) -> Result<Value, String> {
-    let Some(binary) = installed_binary(root, &Disk) else {
+    let Some(binary) = installed_binary(root, system(), &Disk) else {
         return Ok(json!({ "signedIn": false }));
     };
     let (home, env) = setup(root, id)?;
@@ -102,7 +106,7 @@ pub(super) async fn status(root: &str, id: &str) -> Result<Value, String> {
 
 /// Signs the Codex account out when the runtime is on disk; nothing to do otherwise.
 pub(super) async fn sign_out(root: &str, id: &str) -> Result<(), String> {
-    let Some(binary) = installed_binary(root, &Disk) else {
+    let Some(binary) = installed_binary(root, system(), &Disk) else {
         return Ok(());
     };
     let (home, env) = setup(root, id)?;
@@ -114,7 +118,7 @@ pub(super) async fn sign_out(root: &str, id: &str) -> Result<(), String> {
 
 /// The model listing of a signed-in or signed-out account: every page the runtime offers, minus hidden ones.
 pub(super) async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>, String> {
-    let Some(binary) = installed_binary(root, &Disk) else {
+    let Some(binary) = installed_binary(root, system(), &Disk) else {
         return Ok(Vec::new());
     };
     let (home, env) = setup(root, id)?;
@@ -140,24 +144,32 @@ pub(super) async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>
     Ok(to_listed(&listed, &windows))
 }
 
+/// Whether OpenAI builds the app-server for this computer.
+pub(super) fn runs_here() -> bool {
+    asset_for(system(), node_arch()).is_some()
+}
+
 /// The archive size the first sign-in fetches, or null once the runtime is on disk.
 pub(super) fn download(root: &str) -> Value {
-    if installed_binary(root, &Disk).is_some() {
+    if installed_binary(root, system(), &Disk).is_some() {
         return Value::Null;
     }
-    asset_for("win32", node_arch())
+    asset_for(system(), node_arch())
         .map(|asset| json!(asset.size))
         .unwrap_or(Value::Null)
 }
 
 pub(super) async fn install(app: &AppHandle, id: &str, root: &str) -> Result<String, String> {
+    if !runs_here() {
+        return Err("OpenAI has no Codex for this kind of computer.".to_owned());
+    }
     let root = root.to_owned();
     let owner = id.to_owned();
     let progress_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut net = Net;
         let mut disk = Disk;
-        let mut unpack = Zip;
+        let mut unpack = Archive;
         let mut report = |progress: Progress| {
             emit(
                 &progress_app,
@@ -166,13 +178,13 @@ pub(super) async fn install(app: &AppHandle, id: &str, root: &str) -> Result<Str
             );
         };
         let release = latest_release()
-            .filter(|release| release.asset("win32", node_arch()).is_some())
+            .filter(|release| release.asset(system(), node_arch()).is_some())
             .unwrap_or_else(Release::shipped);
         ensure_release(
             CODEX_INSTALL.get_or_init(SingleFlight::default),
             &release,
             &root,
-            "win32",
+            system(),
             node_arch(),
             &mut net,
             &mut unpack,
@@ -192,11 +204,11 @@ fn latest_release() -> Option<Release> {
 
 /// Brings an installed app-server up to the latest release. Runs on a blocking thread.
 pub(super) fn update(app: &AppHandle, root: &str) {
-    if installed_binary(root, &Disk).is_none() {
+    if installed_binary(root, system(), &Disk).is_none() {
         return;
     }
     let Some(release) =
-        latest_release().filter(|release| release.asset("win32", node_arch()).is_some())
+        latest_release().filter(|release| release.asset(system(), node_arch()).is_some())
     else {
         return;
     };
@@ -204,10 +216,10 @@ pub(super) fn update(app: &AppHandle, root: &str) {
         CODEX_INSTALL.get_or_init(SingleFlight::default),
         &release,
         root,
-        "win32",
+        system(),
         node_arch(),
         &mut Net,
-        &mut Zip,
+        &mut Archive,
         &mut Disk,
         &mut |_| {},
     );
@@ -516,11 +528,16 @@ impl Client {
     }
 }
 
-/// Unpacks the release archive into the install folder: each file in it, written through the install filesystem.
-struct Zip;
+/// Unpacks the release archive into the install folder. Windows builds come as a zip, the others as a tar.gz.
+struct Archive;
 
-impl Unpack for Zip {
+impl Unpack for Archive {
     fn unpack(&mut self, archive: &str, dir: &str, fs: &mut dyn InstallFs) -> Result<(), String> {
+        if archive.ends_with(".tar.gz") {
+            let tar = TarExtractor::for_platform(&RUNNER, &host_platform());
+            return tauri::async_runtime::block_on(tar.extract(Path::new(archive), Path::new(dir)))
+                .map_err(|_| UNPACK_FAILED.to_owned());
+        }
         let bytes = fs::read(archive).map_err(|_| UNPACK_FAILED.to_owned())?;
         let mut zip =
             zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| UNPACK_FAILED.to_owned())?;
@@ -571,6 +588,35 @@ mod tests {
                     "resetsAt": 1000, "windowMins": 300, "spend": null,
                 }],
             })
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_archive_for_macos_and_linux_unpacks() {
+        let folder = tempfile::tempdir().expect("folder");
+        let at = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+        fs::write(at("codex-app-server-test"), "server").expect("server");
+        let packed = std::process::Command::new("tar")
+            .args([
+                "-czf",
+                &at("server.tar.gz"),
+                "-C",
+                &at(""),
+                "codex-app-server-test",
+            ])
+            .status()
+            .expect("tar");
+        assert!(packed.success());
+        Archive
+            .unpack(&at("server.tar.gz"), &at("out"), &mut Disk)
+            .expect("unpacked");
+        let server = fs::read_to_string(at("out/codex-app-server-test")).expect("read");
+        assert_eq!(server, "server");
+        fs::write(at("broken.tar.gz"), "not an archive").expect("broken");
+        assert_eq!(
+            Archive.unpack(&at("broken.tar.gz"), &at("none"), &mut Disk),
+            Err(UNPACK_FAILED.to_owned())
         );
     }
 

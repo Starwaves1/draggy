@@ -202,29 +202,34 @@ fn version_dir(app_data: &str, version: &str) -> String {
         .into_owned()
 }
 
-/// The app-server in a folder. The archive holds one file named after the target, whatever the OS.
-fn server_in(dir: &str, files: &dyn FileView) -> Option<String> {
+/// The app-server in a folder. The archive holds one file named after the target, whatever the OS. Another system's
+/// build does not count: early versions put the Windows one on every computer.
+fn server_in(dir: &str, platform: &str, files: &dyn FileView) -> Option<String> {
     files
         .list(dir)?
         .iter()
-        .find(|name| name.starts_with("codex-app-server") && !is_archive_or_part(name))
+        .find(|name| {
+            name.starts_with("codex-app-server")
+                && !is_archive_or_part(name)
+                && (platform == "win32" || !name.ends_with(".exe"))
+        })
         .map(|name| Path::new(dir).join(name).to_string_lossy().into_owned())
 }
 
 /// The latest installed version at or past the pin, or None.
-pub fn installed_version(app_data: &str, files: &dyn FileView) -> Option<String> {
+pub fn installed_version(app_data: &str, platform: &str, files: &dyn FileView) -> Option<String> {
     files
         .list(&bin_dir(app_data))?
         .into_iter()
         .filter(|name| is_version(name) && !newer(VERSION, name))
-        .filter(|name| server_in(&version_dir(app_data, name), files).is_some())
+        .filter(|name| server_in(&version_dir(app_data, name), platform, files).is_some())
         .reduce(|best, name| if newer(&name, &best) { name } else { best })
 }
 
 /// The installed executable at or past the pin, or None.
-pub fn installed_binary(app_data: &str, files: &dyn FileView) -> Option<String> {
-    let version = installed_version(app_data, files)?;
-    server_in(&version_dir(app_data, &version), files)
+pub fn installed_binary(app_data: &str, platform: &str, files: &dyn FileView) -> Option<String> {
+    let version = installed_version(app_data, platform, files)?;
+    server_in(&version_dir(app_data, &version), platform, files)
 }
 
 fn is_archive_or_part(name: &str) -> bool {
@@ -275,7 +280,7 @@ pub fn ensure_release(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<String, RuntimeUnavailable> {
-    if let Some(existing) = installed_binary(app_data, fs) {
+    if let Some(existing) = installed_binary(app_data, platform, fs) {
         return Ok(existing);
     }
     flight.run(app_data, || {
@@ -307,12 +312,12 @@ pub fn update(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<String, RuntimeUnavailable> {
-    let current = installed_version(app_data, fs);
+    let current = installed_version(app_data, platform, fs);
     if current
         .as_deref()
         .is_some_and(|current| !newer(&release.version, current))
     {
-        return installed_binary(app_data, fs)
+        return installed_binary(app_data, platform, fs)
             .ok_or_else(|| RuntimeUnavailable("Codex is not installed".to_owned()));
     }
     flight.run(app_data, || {
@@ -364,7 +369,7 @@ pub fn install_with(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<String, RuntimeUnavailable> {
-    if let Some(existing) = installed_binary(app_data, fs) {
+    if let Some(existing) = installed_binary(app_data, platform, fs) {
         return Ok(existing);
     }
     install_version(
@@ -436,7 +441,7 @@ fn install_version(
     fs.remove_tree(&archive);
     fs.remove_tree(&dir);
     fs.rename(&staging, &dir).map_err(RuntimeUnavailable)?;
-    let binary = server_in(&dir, fs)
+    let binary = server_in(&dir, platform, fs)
         .ok_or_else(|| RuntimeUnavailable("The Codex archive held no app-server".to_owned()))?;
     if platform != "win32" {
         fs.set_executable(&binary);
@@ -518,12 +523,25 @@ mod tests {
             &format!("{}/codex-app-server-x.tar.gz", install_dir(APP)),
             b"archive",
         );
-        assert_eq!(installed_binary(APP, &fs), None);
+        assert_eq!(installed_binary(APP, "linux", &fs), None);
         fs.write_file(&format!("{}/codex-app-server-x", install_dir(APP)), b"app");
         assert_eq!(
-            installed_binary(APP, &fs),
+            installed_binary(APP, "linux", &fs),
             Some(joined(&install_dir(APP), &["codex-app-server-x"]))
         );
+    }
+
+    #[test]
+    fn a_windows_app_server_on_another_system_does_not_count_as_installed() {
+        let mut fs = MemFs::default();
+        let server = format!(
+            "{}/codex-app-server-x86_64-pc-windows-msvc.exe",
+            install_dir(APP)
+        );
+        fs.write_file(&server, b"for windows");
+        assert_eq!(installed_binary(APP, "linux", &fs), None);
+        assert_eq!(installed_binary(APP, "darwin", &fs), None);
+        assert!(installed_binary(APP, "win32", &fs).is_some());
     }
 
     #[test]
@@ -744,8 +762,11 @@ mod tests {
             ],
         );
         assert_eq!(updated, Ok(binary.clone()));
-        assert_eq!(installed_version(APP, &fs).as_deref(), Some("9.0.0"));
-        assert_eq!(installed_binary(APP, &fs), Some(binary.clone()));
+        assert_eq!(
+            installed_version(APP, "linux", &fs).as_deref(),
+            Some("9.0.0")
+        );
+        assert_eq!(installed_binary(APP, "linux", &fs), Some(binary.clone()));
 
         let mut idle = ChunkedDownload::default();
         let again = update(

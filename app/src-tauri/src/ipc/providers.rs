@@ -82,6 +82,7 @@ async fn catalog(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
         let keystore = keystore_open(&app);
         let bundled = active_catalog();
         let mut view = catalog_view(bundled.entries(), keystore);
+        account::keep_supported(&mut view, bundled.entries());
         account::fill_downloads(&mut view, bundled.entries());
         view
     })
