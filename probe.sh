@@ -20,16 +20,7 @@ within 30 open "$zip"; app="$HOME/Downloads/Draggy Try.app"
 for _ in $(seq 60); do [ -d "$app" ] && ! pgrep -xq "Archive Utility" && break; sleep 1; done; sleep 5
 echo "mark on the app: $(xattr -p com.apple.quarantine "$app")"
 within 60 spctl --assess --verbose=4 "$app"
-within 240 open "$app" & # it only comes back once the question is answered
-for n in 1 2 3; do sleep 6; shot "0$n-first-double-click"; done
-for name in CoreServicesUIAgent UserNotificationCenter SecurityAgent; do
-  for pid in $(pgrep -x "$name"); do echo "== $name $pid"; look "$pid"; done
-done
-echo "running: $(pgrep -fl 'Draggy Try')"
-killall CoreServicesUIAgent; sleep 2; killall open 2>/dev/null
-# Where macOS offers to open it all the same.
-within 30 open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"; sleep 8; shot 04-privacy-and-security
-look "$(pgrep -x "System Settings")" | tr '{' '\n' | grep -iE 'draggy|anyway'; killall "System Settings"
+node check/gate.mjs "$app"
 # For the check that follows: both apps where a person keeps them, and the test app allowed.
 mv "$app" /Applications/ && xattr -dr com.apple.quarantine "/Applications/Draggy Try.app"
 gh release download "$RELEASED" --repo Lucki74/draggy --pattern "$RELEASED_FILE" --dir "$RUNNER_TEMP" && ditto -xk "$RUNNER_TEMP/$RELEASED_FILE" /Applications
