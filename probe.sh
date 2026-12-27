@@ -32,4 +32,8 @@ look "$(pgrep -x "System Settings")" | tr '{' '\n' | grep -iE 'draggy|anyway'; k
 mv "$app" /Applications/ && xattr -dr com.apple.quarantine "/Applications/Draggy Try.app"
 gh release download "$RELEASED" --repo Lucki74/draggy --pattern "$RELEASED_FILE" --dir "$RUNNER_TEMP" && ditto -xk "$RUNNER_TEMP/$RELEASED_FILE" /Applications
 ls -d /Applications/Draggy*; for one in "Draggy Try" Draggy; do codesign --verify --deep --strict "/Applications/$one.app"; echo "$one signed: $?"; done
+echo "== the makers' Apple silicon programs, as the app would fetch them; only asked for their version"
+get() { curl -fsSL -o "$RUNNER_TEMP/$1" "$2" && echo "$3  $RUNNER_TEMP/$1" | shasum -a 256 -c; }
+get claude https://downloads.claude.ai/claude-code-releases/2.1.284/darwin-arm64/claude 50a14c2f50f56668380fdda490167f1d3630d5cc18fb8aed3073c2c7ea7314fe && chmod +x "$RUNNER_TEMP/claude" && HOME="$(mktemp -d)" "$RUNNER_TEMP/claude" --version
+get codex.tar.gz https://github.com/openai/codex/releases/download/rust-v0.157.1/codex-app-server-aarch64-apple-darwin.tar.gz a427487e775e3053feacb9dee699439e36e1dac2fe9516fa5c22e922fcc70d60 && tar -xzf "$RUNNER_TEMP/codex.tar.gz" -C "$RUNNER_TEMP" && HOME="$(mktemp -d)" "$RUNNER_TEMP/codex-app-server-aarch64-apple-darwin" --version
 true
