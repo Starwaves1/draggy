@@ -10,8 +10,9 @@ type Answers<T> = {
 };
 
 export interface DesktopOptions {
-  /** `fresh` opens the first-run setup, `ready` an app that has a model and no chats. */
-  start: "fresh" | "ready";
+  /** `ready` is an app that has a model and no chats. `fresh` opens the first-run setup on a computer where LM Studio
+   * runs, `bare` the same on a computer with no model at all. */
+  start: "fresh" | "bare" | "ready";
   model: string;
   prices: unknown;
   emit: (channel: string, payload: unknown) => void;
@@ -165,7 +166,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
       },
       scan: async () => {
         await wait(400);
-        return { success: true, checked: 34, servers: [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false }] };
+        return { success: true, checked: 34, servers: start === "bare" ? [] : [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false }] };
       },
       accountStatus: () => ({ success: true, status: { signedIn: false } }),
     },

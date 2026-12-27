@@ -78,7 +78,16 @@ export async function walk(p, plan, sleep) {
     restart: open,
   };
 
-  await p.setViewportSize(plan.size);
+  // Ardia lists a new tab only after a moment, and refuses a size until then.
+  for (let tries = 0; ; tries += 1) {
+    try {
+      await p.setViewportSize(plan.size);
+      break;
+    } catch (error) {
+      if (tries === 8) throw error;
+      await sleep(700);
+    }
+  }
   const steps = [{ do: "open", words: "open Draggy" }, ...plan.steps];
   for (const [index, step] of steps.entries()) {
     const result = { index, words: step.words, do: step.do };

@@ -110,6 +110,7 @@ const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, "http://localhost");
   const json = (body) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  if (pathname === "/__walk/blank") return response.writeHead(200, { "content-type": "text/html" }).end("<title>Walk</title>");
   if (pathname === "/__walk/open") return response.writeHead(302, { location: desktop.page() }).end();
   if (pathname === "/__walk/call") return json(await call(await readBody(request)));
   if (pathname === "/__walk/shell.js") return response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" }).end(`(${installShell})(${JSON.stringify({ settings: desktop.settings() })});(${installEyes})();`);
@@ -147,9 +148,12 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 for (const { file } of flow.steps) if (file && !existsSync(path.resolve(path.dirname(flowFile), "files", file))) throw new Error(`There is no files/${file} beside the flow`);
 const plan = { origin: `http://127.0.0.1:${server.address().port}`, out, size: flow.size, steps: flow.steps };
 const script = path.join(out, "ardia.js");
-writeFileSync(script, `const p = await openTab("about:blank");\nreturn await (${walk})(p, ${JSON.stringify(plan)}, sleep);\n`);
+writeFileSync(script, `const p = await openTab(${JSON.stringify(`${plan.origin}/__walk/blank`)});\nreturn await (${walk})(p, ${JSON.stringify(plan)}, sleep);\n`);
 const [ardia, ...ardiaArgs] = (process.env.WALK_ARDIA ?? "ardia browse script").split(" ");
-const browser = spawn(ardia, [...ardiaArgs, "--session", `walk-${process.pid}`, "--close", "--timeout", "160s", "-f", script]);
+const browser = spawn(ardia, [...ardiaArgs, "--session", `walk-${process.pid}`, "--close", "--timeout", "160s", "-f", script], { detached: true });
+// The session goes with the walk, or it would keep a place in a browser others share.
+const leave = () => browser.exitCode === null && browser.pid && process.kill(-browser.pid);
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => (leave(), process.exit(130)));
 let said = "";
 for (const output of [browser.stdout, browser.stderr]) output.on("data", (data) => (said += data));
 const code = await new Promise((resolve) => browser.on("close", resolve).on("error", (error) => resolve(error.message)));
