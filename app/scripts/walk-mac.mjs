@@ -91,7 +91,7 @@ async function find(name, nth, kind) {
 
 const onScreen = async () => {
   const { controls = [], texts = [] } = await ask({ do: "look" });
-  return { all: squash([...texts.map(({ text }) => text), ...controls.map((one) => `${one.name} ${one.value ?? ""}`)].join(" ")), stop: controls.some(({ name }) => /^stop$/i.test(name)) };
+  return { all: squash([...texts.map(({ text }) => text), ...controls.map((one) => `${one.name} ${one.value ?? ""}`)].join(" ")), stop: controls.some(({ name }) => /^stop( \(|$)/i.test(name)) };
 };
 
 /** The path of a file the flow chooses. A folder becomes a copy with a git history, so a walk can change it. */
@@ -150,7 +150,10 @@ const take = {
     return act({ do: "type", text });
   },
   drop: async ({ file }) => {
-    execFileSync("open", ["-R", given(file)]);
+    // Alone in its folder, the file is in view however small the Finder's window is.
+    const alone = path.join(mkdtempSync(path.join(home, "drop-")), path.basename(file));
+    copyFileSync(given(file), alone);
+    execFileSync("open", ["-R", alone]);
     await sleep(2500);
     const finder = Number(execFileSync("pgrep", ["-x", "Finder"], { encoding: "utf8" }));
     const { window } = await ask({ do: "look" });

@@ -158,7 +158,15 @@ func drag(_ name: String, _ finder: pid_t, _ target: CGPoint) -> [String: Any] {
     for child in children(element) { if let box = icon(child, depth + 1) { return box } }
     return nil
   }
-  guard let from = icon(shelf) else { return ["problem": "the Finder doesn't show \(name)"] }
+  guard let from = icon(shelf) else {
+    var seen: [String] = []
+    func note(_ element: AXUIElement, _ depth: Int = 0) {
+      seen.append("\(text(element, "AXRole")):\(text(element, "AXFilename"))\(text(element, "AXTitle"))\(text(element, "AXValue"))")
+      if depth < 14 { children(element).forEach { note($0, depth + 1) } }
+    }
+    note(shelf)
+    return ["problem": "the Finder doesn't show \(name), only \(seen.joined(separator: " ").prefix(1500))"]
+  }
   let start = CGPoint(x: from.midX, y: from.midY)
   mouse(.mouseMoved, start)
   usleep(200_000)
