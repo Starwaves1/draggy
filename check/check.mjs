@@ -50,11 +50,13 @@ async function setUpWithProvider(app, prefix) {
     if (!(await app.has("[Retry]"))) continue;
     await shot(app, `${prefix}-not-installed`);
     if (again++ < 2) await app.click("Retry", { tries: 2 }).catch(() => {});
-    else await app.click("Skip this part", { tries: 2 }).catch(() => {});
+    // The released app calls the button in the row "Skip setup", like the one below it.
+    else await app.click("Skip this part", { tries: 2 }).catch(() => app.click("Skip setup"));
   }
   say(`${app.name}'s install page took ${Math.round((Date.now() - from) / 1000)} s and ${again} failures`);
   await shot(app, `${prefix}-installed`);
-  await app.click("Open Draggy", { tries: 20 }); await sleep(3000);
+  if (await app.has("Open Draggy")) await app.click("Open Draggy", { tries: 20 });
+  await sleep(3000);
   await shot(app, `${prefix}-home`);
 }
 async function answers(app, words, prefix) {
@@ -156,6 +158,11 @@ await part("A real answer from a small local model", async () => {
   for (let n = 0; n < 50 && !(await Try.has("Everything passed")); n += 1) { if (n % 10 === 9) await shot(Try, "local-progress"); await sleep(12000); }
   await shot(Try, "local-ready"); say(`Download and engine took ${Math.round((Date.now() - from) / 1000)} s`);
   await Try.click("Open Draggy"); await sleep(3000);
+  await shot(Try, "local-home");
+  // The app opens the last chat, which keeps the model it had.
+  await Try.click("New chat"); await sleep(1500);
+  if (await Try.has("[stand-in-model")) { await Try.click("stand-in-model"); await sleep(1000); await shot(Try, "local-model-menu"); await Try.click("Qwen"); await sleep(1500); }
+  await shot(Try, "local-new-chat");
   await Try.type("Answer with one word: what is the capital of France?", "Ask"); await Try.press("Enter");
   let good = false;
   for (let n = 0; n < 60 && !good; n += 1) { await sleep(3000); good = (await Try.has("Paris")) && !(await Try.has("[Stop")); }
