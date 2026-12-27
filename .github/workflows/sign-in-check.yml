@@ -15,7 +15,7 @@ jobs:
   app:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -83,10 +83,11 @@ jobs:
           (n=0; while sleep 2; do pgrep -xq Safari || continue; sleep 14; n=$((n+1)); screencapture -x "../shots/browser-$n.png"; killall Safari; done) & loop=$!
           code=0; node scripts/walk-mac.mjs scripts/walk/flows/account-sign-in.flow --app src-tauri/target/debug/draggy-win --out ../shots || code=$?
           { for home in "$TMPDIR"draggy-walk-*/; do find "$home"Draggy/{claude,codex} -maxdepth 4 -ls; find "$home"Draggy/{claude,codex} -type f \( -name claude -o -name 'codex-app-server*' \) -exec xattr -l {} \; -exec codesign -dv {} \; -exec file {} \; ; done; ls -lad /private/tmp/draggy-*; ps -eo pid,args | grep -E '/(claude|codex)/bin/' | grep -v grep; } 2>&1 | tee ../shots/after.txt
-          { echo "== a made-up keychain entry, with a private home folder as the app gives the sign-in"
-            other="$(mktemp -d)"; HOME="$other" security add-generic-password -a nobody -s draggy-probe -w made-up; echo "stored: $?"
-            HOME="$other" security find-generic-password -s draggy-probe >/dev/null; echo "found with the private home: $?"
-            security find-generic-password -s draggy-probe >/dev/null; echo "found with the normal home: $?"
+          { echo "== a made-up secret, stored by Claude Code itself in the account folder the app made"
+            home="$(ls -d "$TMPDIR"draggy-walk-*/Draggy/claude/claude)"; ls -la "$home/Library"
+            program="$(ls "$home"/../bin/*/claude)"; cd "$home"
+            env -i PATH="$PATH" TMPDIR="$TMPDIR" HOME="$home" CLAUDE_CONFIG_DIR="$home" MCP_CLIENT_SECRET=made-up perl -e 'alarm 60; exec @ARGV' "$program" mcp add --scope user --transport http --client-id nobody --client-secret --callback-port 8765 made-up https://example.com/mcp < /dev/null; echo "ended with $?"
+            security dump-keychain | grep svce | grep -i claude; cd - > /dev/null
           } 2>&1 | tee -a ../shots/after.txt
           kill $loop; exit $code
       - name: Tests of the accounts
