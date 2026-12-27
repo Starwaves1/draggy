@@ -1,3 +1,5 @@
-first-answer
-ask-about-file
-edit-with-enter
+mac-documents
+mac-made-files
+mac-project
+mac-drop-a-file
+mac-told-when-ready
