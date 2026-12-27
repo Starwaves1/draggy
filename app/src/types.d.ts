@@ -559,6 +559,9 @@ export interface SearchStepLibraryHit {
   line?: number;
 }
 
+/** Why an archive was not imported: a newer format, over the size or file caps, or not a sound session file. */
+export type SessionImportRefusal = "newer" | "too-large" | "invalid";
+
 export interface SubagentStepState {
   task: string;
   label: string;
@@ -637,6 +640,8 @@ export interface SearchStep {
     complete: boolean;
   };
   thoughtTime?: number;
+  /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
+  hiddenTokens?: number;
   isComplete?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;
@@ -2288,6 +2293,12 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
+  transcriptView?: import("./chat/transcriptView").TranscriptView;
+  /** The panes picked in the right sidebar and not closed since, the last one picked at the end. */
+  openPanes?: import("./app/rememberedPanes").ViewPane[];
+  /** The right sidebar was put away and nothing was picked in it since. */
+  dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
 }
@@ -3369,6 +3380,8 @@ declare global {
       exportSession: (request: { chatId: string; defaultName: string }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
       /** The archive's chat.json for that chat as text, for a copy to the clipboard. */
       sessionJson: (request: { chatId: string }) => Promise<string>;
+      /** Reads a .draggy-session archive the user picks into a new chat. Not imported when the user cancels or the file is refused. */
+      importSession: (request: { workspaceId: string }) => Promise<{ imported: boolean; chat?: ChatSession; reason?: SessionImportRefusal }>;
       logEntry: (entry: LogEntry) => void;
       logBatch: (entries: LogEntry[]) => void;
 
