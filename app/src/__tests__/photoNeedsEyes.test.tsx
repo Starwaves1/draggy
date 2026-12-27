@@ -169,7 +169,7 @@ describe("a photo and a model that cannot see", () => {
 
   it("is not queued behind a running reply either", async () => {
     world();
-    const queue = { chatId: "c1", queue: [], enqueue: vi.fn(), steer: vi.fn(), sendNow: vi.fn(), editQueued: vi.fn(), removeQueued: vi.fn(), moveQueued: vi.fn(), sendQueuedNow: vi.fn() };
+    const queue = { chatId: "c1", running: true, queue: [], enqueue: vi.fn(), steer: vi.fn(), sendNow: vi.fn(), editQueued: vi.fn(), removeQueued: vi.fn(), moveQueued: vi.fn(), sendQueuedNow: vi.fn() };
     mount({ generating: true, queue });
     paste(photo());
     await screen.findByText(SENTENCE);
