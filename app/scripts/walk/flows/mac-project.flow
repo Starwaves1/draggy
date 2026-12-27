@@ -1,0 +1,37 @@
+# Open a folder, ask for a change, look at it, undo it
+// rows 73, 89, 90, 91, 93
+model: call read_file {"path":"index.html"}
+model: call edit_file {"path":"index.html","find":"Open Tuesday to Sunday, 7 am to 1 pm.","replace":"Open every day, 7 am to 3 pm."}
+model: call run_command {"command":"git status --short"}
+model: say "The opening hours now say every day, 7 am to 3 pm."
+model: call run_command {"command":"rm README.md"}
+model: say "All right, I left README.md alone."
+
+- click "Code"
+- look
+- click "Open a folder" and choose "bakery-site"
+- wait 2 seconds
+- look
+- type "The bakery is open every day from 7 to 3 now. Please change the page." into "Ask"
+- press Enter
+- wait 6 seconds
+- look
+- click "Allow once" if it is there
+- wait 4 seconds
+- look
+- click "Allow once" if it is there
+- wait for the answer
+- look
+- click "Open changes" if it is there
+- wait 2 seconds
+- look
+- type "Delete the README" into "Reply to Draggy"
+- press Enter
+- wait 4 seconds
+- look
+- click "Don't" if it is there
+- wait for the answer
+- look
+- click first "Undo"
+- wait 2 seconds
+- look

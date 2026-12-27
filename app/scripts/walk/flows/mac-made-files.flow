@@ -1,0 +1,39 @@
+# Get a Word file and a small web page, open them beside the chat and change them
+// rows 46, 49, 50, 51, 52, 53, 56
+model: call create_file {"filename":"packing-list.docx","content":"# Packing list\n\n- Passport\n- Rain jacket\n- Two books"}
+model: say "Your packing list is ready as a Word file: packing-list.docx."
+model: call create_file {"filename":"timer.html","content":"<!doctype html><html><head><style>body{font-family:sans-serif;background:#fde;text-align:center}button{font-size:2em}</style></head><body><h1 id=n>0</h1><button onclick=\"n.textContent=+n.textContent+1\">Count</button></body></html>"}
+model: say "Here is a small counter: timer.html. Press the button to count."
+model: call create_file {"filename":"letter.md","content":"# Dear neighbour\n\nWe are having a party on Saturday. It may get loud until ten."}
+model: say "I wrote the letter: letter.md."
+model: say "Here is the way a letter takes:\n\n```mermaid\nflowchart LR\n  A[Letter box] --> B[Sorting] --> C[Your door]\n```\n\nThat is all."
+
+- type "Make me a packing list as a Word file" into "Ask anything"
+- press Enter
+- wait for the answer
+- look
+- type "Now a small web page that counts when I press a button" into "Reply to Draggy"
+- press Enter
+- wait for the answer
+- look
+- type "Write a short letter to my neighbour about Saturday" into "Reply to Draggy"
+- press Enter
+- wait for the answer
+- look
+- click "Views"
+- click "Files"
+- wait 2 seconds
+- look
+- click last "letter.md"
+- wait 1 seconds
+- look
+- click last "timer.html"
+- wait 1 seconds
+- look
+- click last "More"
+- look
+- press Escape
+- type "Draw me how a letter gets to my door" into "Reply to Draggy"
+- press Enter
+- wait for the answer
+- look

@@ -1,0 +1,19 @@
+# A new person without any model, from the first start to the first answer
+// They know nothing about models and take what Draggy proposes.
+start: bare
+model: say "Try a small vegetable soup: onions, carrots, potatoes and a stock cube, twenty minutes on low heat."
+
+- click "Continue"
+- click "Continue"
+- look
+- click "Continue"
+- wait 1 second
+- look
+- click "Continue"
+- click "Continue"
+- wait for "Open Draggy" up to 20 seconds
+- click "Open Draggy"
+- type "What can I cook with carrots and potatoes?" into "Ask anything"
+- press Enter
+- wait for the answer up to 40 seconds
+- see "vegetable soup"

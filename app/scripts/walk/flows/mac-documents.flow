@@ -1,0 +1,34 @@
+# Ask about a PDF, a scan, a Word file and a spreadsheet
+// rows 41, 42, 45
+model: say "The house used **920 kWh** between January and April."
+model: say "The letter seems to be empty: I got no text from it."
+model: say "The deposit is three months of rent, and pets are welcome after asking."
+model: say "March was the most expensive month, because of 310 for travel."
+
+- click "Add context"
+- click "Add files" and choose "energy-report.pdf"
+- wait for "energy-report.pdf"
+- wait 2 seconds
+- type "How much energy did the house use, and what does the chart show?" into "Ask anything"
+- press Enter
+- wait for the answer
+- click "Add context"
+- click "Add files" and choose "scanned-letter.pdf"
+- wait 3 seconds
+- look
+- type "When is the water switched off?" into "Reply to Draggy"
+- press Enter
+- wait for the answer
+- click "Add context"
+- click "Add files" and choose "flat-to-let.docx"
+- wait 2 seconds
+- type "What about the deposit and pets?" into "Reply to Draggy"
+- press Enter
+- wait for the answer
+- click "Add context"
+- click "Add files" and choose "household-budget.xlsx"
+- wait 2 seconds
+- type "Which month was the most expensive? Please draw a chart." into "Reply to Draggy"
+- press Enter
+- wait for the answer
+- look

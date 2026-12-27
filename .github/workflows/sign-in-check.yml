@@ -1,0 +1,92 @@
+name: Sign-in check
+# Starts both account sign-ins in the built app and stops at the maker's page. Nobody signs in, nothing is published.
+on:
+  push:
+    branches: [sign-in-check-*]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  app:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel, windows-latest, macos-15]
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - run: find ../core/crates -type f -exec touch {} +
+      - run: npm ci
+      - run: npx vite build && npm run build:remote
+      - name: Placeholder sidecars
+        run: |
+          triple="$(rustc --print host-tuple)"
+          mkdir -p src-tauri/binaries/{npm,krun,node-res}
+          for tool in node ffmpeg ffprobe draggy; do touch src-tauri/binaries/$tool-"$triple"{,.exe}; done
+          touch src-tauri/binaries/node-res/node{,.exe}
+          if [ "$RUNNER_OS" != Windows ]; then (cd sandbox && cargo build --release); fi
+      - name: Build the app
+        run: npx tauri build --debug --no-bundle --config '{"build":{"beforeBuildCommand":""}}'
+      - name: Tests of the accounts
+        working-directory: app/src-tauri
+        run: cargo test -q account
+      - name: Sign in as far as the page, on Linux
+        if: runner.os == 'Linux'
+        run: |
+          cargo install tauri-driver --locked
+          # Keeps the address the app would open, in place of a browser.
+          mkdir "$RUNNER_TEMP/bin"; printf '#!/bin/sh\necho "$1" | cut -d? -f1 >> "%s/opened.txt"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/bin/xdg-open"; chmod +x "$RUNNER_TEMP/bin/xdg-open"
+          export PATH="$RUNNER_TEMP/bin:$PATH" APPDATA="$RUNNER_TEMP/data"; mkdir "$APPDATA"
+          # What an earlier version left on every computer.
+          mkdir -p "$APPDATA/Draggy/claude/bin/2.1.284" "$APPDATA/Draggy/codex/bin/0.157.1"
+          echo old > "$APPDATA/Draggy/claude/bin/2.1.284/claude.exe"; echo old > "$APPDATA/Draggy/codex/bin/0.157.1/codex-app-server-x86_64-pc-windows-msvc.exe"
+          code=0; dbus-run-session xvfb-run -a -s "-screen 0 1280x900x24" node scripts/sign-in-check.cjs ../shots src-tauri/target/debug/draggy-win || code=$?
+          { cat "$RUNNER_TEMP/opened.txt"; find "$APPDATA/Draggy"/{claude,codex} -maxdepth 4 -ls; ls -lad /tmp/draggy-*; grep -hE 'provider' "$APPDATA"/Draggy/logs/app.log | tail -40; } 2>&1 | tee ../shots/after.txt
+          exit $code
+      - name: Sign in as far as the page, on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy -Name draggy-win.exe -Value '--remote-debugging-port=9222'
+          node scripts/sign-in-check.cjs ../shots
+      - name: Sign in as far as the page, on a Mac
+        if: runner.os == 'macOS'
+        run: |
+          code=0; node scripts/walk-mac.mjs scripts/walk/flows/account-sign-in.flow --app src-tauri/target/debug/draggy-win --out ../shots || code=$?
+          { for home in "$TMPDIR"draggy-walk-*/; do find "$home"Draggy/{claude,codex} -maxdepth 4 -ls; find "$home"Draggy/{claude,codex} -type f \( -name claude -o -name 'codex-app-server*' \) -exec xattr -l {} \; -exec codesign -dv {} \; -exec file {} \; ; done; ls -lad /private/tmp/draggy-*; ps -eo pid,args | grep -E '/(claude|codex)/bin/' | grep -v grep; } 2>&1 | tee ../shots/after.txt
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+          retention-days: 7

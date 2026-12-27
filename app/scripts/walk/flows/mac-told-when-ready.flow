@@ -1,0 +1,12 @@
+# Do something else while a long answer is written, and be told when it is ready
+// row 28
+model: slowly say "First you take everything out of the cupboard. Then you wipe it from top to bottom. After that you sort what you still wear, what you give away and what goes to the bin, and only then you put things back, heavy ones below."
+
+- type "How do I sort out my wardrobe?" into "Ask anything"
+- press Enter
+- wait 1 seconds
+- press Mod+h
+- wait 8 seconds
+- look
+- wait 14 seconds
+- look

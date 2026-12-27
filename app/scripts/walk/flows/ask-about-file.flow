@@ -1,0 +1,10 @@
+# Attach a file and ask about it
+model: say "The rent is **1,240 euros** a month, due on the third working day. The notice period is three months."
+
+- click "Add context"
+- click "Add files" and choose "rental-agreement.txt"
+- wait for "rental-agreement.txt"
+- type "How much is the rent and how long is the notice period?" into "Ask anything"
+- press Enter
+- wait for the answer
+- see "1,240 euros"
