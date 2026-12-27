@@ -27,7 +27,7 @@ const installedNames = (list) => list.filter((one) => !/draggy.?try|draggy-try/i
 const dataOf = (name) => `${home}/Library/Application Support/${name}`;
 const stamp = (folder) => sh(`cd "${folder}" 2>/dev/null && find . -type f -exec stat -f '%N %z %m' {} + | sort | shasum`);
 
-setTimeout(() => { say("\nSTOPPED: the whole check took longer than 45 minutes."); process.exit(1); }, 45 * 60_000).unref();
+setTimeout(() => { say("\nSTOPPED: the whole check took longer than 55 minutes."); process.exit(1); }, 55 * 60_000).unref();
 const helper = path.resolve("hands");
 const Try = new App("Draggy Try", "/Applications/Draggy Try.app", helper);
 const Installed = new App("Draggy", "/Applications/Draggy.app", helper);
@@ -37,14 +37,24 @@ const { model } = await serveModel(Array.from({ length: 80 }, (_, n) => ({ say: 
 async function setUpWithProvider(app, prefix) {
   await shot(app, `${prefix}-welcome`);
   verdict(await app.has("Welcome to Draggy"), `${app.name} opens on "Welcome to Draggy"`);
-  await app.click("Continue"); await shot(app, `${prefix}-look`);
-  await app.click("Continue"); await shot(app, `${prefix}-where`);
+  await app.click("Continue"); await app.until(90, "How should Draggy look"); await shot(app, `${prefix}-look`);
+  await app.click("Continue"); await app.until(90, "Where should the AI run"); await shot(app, `${prefix}-where`);
   // Draggy Try has the new words of the first setup.
-  await app.click("With an API key or your own server", { tries: 3 }).catch(() => app.click("A provider or another app")); await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-providers`);
+  await app.click(app === Try ? "With an API key or your own server" : "A provider or another app"); await app.click("Continue"); await app.until(90, "Connect a provider"); await sleep(1500); await shot(app, `${prefix}-providers`);
   await app.click("LM Studio"); await sleep(4000); await shot(app, `${prefix}-connected`);
-  for (let n = 0; n < 4 && !(await app.has("Open Draggy")); n += 1) { await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-next`); }
-  for (let n = 0; n < 6 && (await app.has("Skip this part")); n += 1) await app.click("Skip this part").catch(() => {});
-  await app.click("Open Draggy", { tries: 240 }); await sleep(3000);
+  for (let n = 0; n < 5 && !(await app.has("Open Draggy")); n += 1) { await app.click("Continue"); await sleep(1500); await shot(app, `${prefix}-next`); }
+  // The engine for local models is fetched here, whichever way was chosen.
+  const from = Date.now();
+  let again = 0;
+  for (; Date.now() - from < 300_000 && (await app.has("[Open Draggy off]")); await sleep(1500)) {
+    if (!(await app.has("[Retry]"))) continue;
+    await shot(app, `${prefix}-not-installed`);
+    if (again++ < 2) await app.click("Retry", { tries: 2 }).catch(() => {});
+    else await app.click("Skip this part", { tries: 2 }).catch(() => {});
+  }
+  say(`${app.name}'s install page took ${Math.round((Date.now() - from) / 1000)} s and ${again} failures`);
+  await shot(app, `${prefix}-installed`);
+  await app.click("Open Draggy", { tries: 20 }); await sleep(3000);
   await shot(app, `${prefix}-home`);
 }
 async function answers(app, words, prefix) {
@@ -64,6 +74,16 @@ async function answers(app, words, prefix) {
 const clean = traces();
 say(`Names with Draggy before anything started: ${clean.join(", ") || "none"}`);
 
+let theirData = "";
+await part("The released Draggy on its own first", async () => {
+  await Installed.open(); await sleep(1500);
+  await setUpWithProvider(Installed, "released");
+  await answers(Installed, "Hello from the released one", "released-answer");
+  say(`Draggy quits: ${await Installed.quit()}`); await sleep(3000);
+});
+if (Installed.pid()) say(`Draggy was still open and quits: ${await Installed.quit()}`);
+clean.push(...traces().filter((one) => !clean.includes(one)));
+theirData = stamp(dataOf("Draggy"));
 await part("First start and first setup", async () => {
   await Try.open();
   await sleep(1500);
@@ -75,7 +95,8 @@ await part("Its own names", async () => {
   const now = traces();
   say(`\`\`\`\n${now.join("\n")}\n\`\`\``);
   const strange = installedNames(now).filter((one) => !clean.includes(one));
-  verdict(!strange.length, "nothing under the installed app's names", strange.join(", "));
+  verdict(!strange.length, "nothing new under the installed app's names", strange.join(", "));
+  verdict(theirData === stamp(dataOf("Draggy")), "no file of the installed app changed");
   verdict(sh(`ls "${dataOf("Draggy Try")}/draggy.db" "${dataOf("Draggy Try")}/logs/app.log"`).split("\n").every((line) => !line.includes("No such")), "data and log are in Draggy Try");
   say(`Open files outside its bundle:\n\`\`\`\n${sh(`lsof -p ${Try.pid()} 2>/dev/null | awk '{ $1=$2=$3=""; print }' | grep -i 'draggy' | grep -v '\\.app/' | sort -u | head -40`)}\n\`\`\``);
   say(`Listening:\n\`\`\`\n${sh("lsof -nP -iTCP -sTCP:LISTEN | grep -i -E 'draggy|llama' || echo nothing")}\n\`\`\``);
@@ -93,9 +114,8 @@ await part("Beside the released Draggy", async () => {
   const mine = stamp(dataOf("Draggy Try"));
   await Installed.open();
   verdict(Boolean(Installed.pid() && Try.pid() && Installed.pid() !== Try.pid()), "both are open", `Draggy ${Installed.pid()}, Draggy Try ${Try.pid()}`);
-  await setUpWithProvider(Installed, "released");
-  await answers(Installed, "Hello from the released one", "released-answer");
-  say(`Draggy Try's files while the other was set up: ${mine === stamp(dataOf("Draggy Try")) ? "not one changed" : "some changed (its own log and saves)"}`);
+  await answers(Installed, "Hello again from the released one", "released-beside");
+  say(`Draggy Try's files while the other answered: ${mine === stamp(dataOf("Draggy Try")) ? "not one changed" : "some changed (its own log and saves)"}`);
   await answers(Try, "Do you still answer?", "try-beside");
   say(`\`\`\`\n${sh("lsof -nP -iTCP -sTCP:LISTEN | grep -i -E 'draggy|llama' || echo 'neither listens on a port'")}\n${sh("ls -la /private/tmp/com_draggy*")}\n\`\`\``);
   say(`Draggy quits: ${await Installed.quit()}`);
@@ -140,12 +160,12 @@ await part("A real answer from a small local model", async () => {
   verdict(!sh("pgrep -fl llama-server"), "no model server is left running");
 });
 await part("Removing it", async () => {
-  sh(`mkdir -p "${out}/logs/crashes" && cp -R "${dataOf("Draggy Try")}/logs/." "${out}/logs/"; cp "${home}"/Library/Logs/DiagnosticReports/*raggy* "${home}"/Library/Logs/DiagnosticReports/*llama* "${out}/logs/crashes/" 2>/dev/null`);
-  const theirs = stamp(dataOf("Draggy"));
+  sh(`mkdir -p "${out}/logs/crashes" && cp -R "${dataOf("Draggy Try")}/logs/." "${out}/logs/"; mkdir -p "${out}/logs/released"; cp -R "${dataOf("Draggy")}/logs/." "${out}/logs/released/"; cp "${home}"/Library/Logs/DiagnosticReports/*raggy* "${home}"/Library/Logs/DiagnosticReports/*llama* "${out}/logs/crashes/" 2>/dev/null`);
   say(`\`\`\`\n${sh(`du -sh "${dataOf("Draggy Try")}" "${home}/Draggy Try" 2>/dev/null; ls "${dataOf("Draggy Try")}"`)}\n\`\`\``);
   if (Try.pid()) say(`Draggy Try was still open and quits: ${await Try.quit()}`);
   if (Installed.pid()) say(`Draggy was still open and quits: ${await Installed.quit()}`);
   await sleep(4000);
+  const theirs = stamp(dataOf("Draggy"));
   const doomed = ["/Applications/Draggy Try.app", dataOf("Draggy Try"), `${home}/Draggy Try`, ...["WebKit/com.draggy.try", "Caches/com.draggy.try", "HTTPStorages/com.draggy.try", "HTTPStorages/com.draggy.try.binarycookies", "Preferences/com.draggy.try.plist", "Saved Application State/com.draggy.try.savedState"].map((one) => `${home}/Library/${one}`)];
   for (const one of doomed) { say(`- ${sh(`[ -e "${one}" ] && echo there || echo "never made"`)}: ${one.replace(home, "~")}`); sh(`rm -rf "${one}"`); }
   await sleep(4000);

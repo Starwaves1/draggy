@@ -34,8 +34,14 @@ if (await dialog.waitFor(200, "Not Opened")) {
     // System Settings gives no more answers while the question is open.
     settings.click("Open Anyway").catch(() => {}); await dialog.waitFor(90, "Open Anyway");
     await keep("03-open-anyway", dialog);
-    dialog.click("Open Anyway", { tries: 6 }).catch((error) => note(error.message)); await sleep(12_000);
+    dialog.click("Open Anyway", { tries: 6 }).catch((error) => note(error.message)); await sleep(8000);
+    if (!password.pid() && (await dialog.say().catch(() => "")).includes("Open Anyway")) {
+      note(`The click did nothing; pushed instead: ${JSON.stringify(await dialog.ask({ do: "push", name: "Open Anyway" }))}`); await sleep(10_000);
+    }
     await keep("04-password", password);
+    note(`After it: ${sh("ps -axo comm | grep -iE 'SecurityAgent|CoreServicesUIAgent|coreautha|LocalAuthentication|Draggy Try' | grep -v grep")}`);
+    note(`== the question's program says: ${await dialog.say().catch((error) => error.message)}`);
+    note(`== System Settings says: ${(await settings.say().catch((error) => error.message)).slice(0, 600)}`);
     sh("killall SecurityAgent");
   } else await keep("02-privacy-and-security", settings);
 } else await keep("01-first-double-click", dialog);

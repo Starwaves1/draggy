@@ -37,9 +37,17 @@ export class App {
   /** A window that is busy gives no answer for a while. Looking is tried again; a click or key has been sent by then. */
   async ask(command, tries = 3) {
     this.hands.stdin.write(`${JSON.stringify(command)}\n`);
-    const { value, done } = await Promise.race([this.replies.next(), sleep(30_000).then(() => ({ done: true }))]);
+    const from = Date.now(), reply = this.replies.next();
+    let { value, done } = await Promise.race([reply, sleep(8000).then(() => ({ done: "late" }))]);
+    if (done === "late") {
+      // What the app is busy with, from macOS's own sampler.
+      const pid = this.pid(), file = `out/busy-${silences.length + 1}-${this.name.replace(" ", "-")}.txt`;
+      if (pid) spawn("bash", ["-c", `sample ${pid} 3 -file "${file}" > /dev/null 2>&1`]);
+      ({ value, done } = await Promise.race([reply, sleep(82_000).then(() => ({ done: true }))]));
+      if (!done) silences.push(`${new Date(from).toISOString().slice(11, 19)} ${this.name}: "${command.do}" was answered after ${((Date.now() - from) / 1000).toFixed(1)} s`);
+    }
     if (done) {
-      silences.push(`${new Date().toISOString().slice(11, 19)} ${this.name}: no answer to "${command.do}" for 30 s`);
+      silences.push(`${new Date().toISOString().slice(11, 19)} ${this.name}: no answer to "${command.do}" for 90 s`);
       if (!this.pid()) throw new Error(`${this.name} is not running any more`);
       await this.attach();
       if (command.do !== "look") return {};

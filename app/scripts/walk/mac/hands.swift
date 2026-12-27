@@ -192,6 +192,14 @@ func answer(_ command: [String: Any]) -> [String: Any] {
     usleep(60_000)
     if command["do"] as? String == "move" { return [:] }
     return watch(limit) { mouse(.leftMouseDown, at); usleep(30_000); mouse(.leftMouseUp, at) }
+  case "push":
+    // For macOS's own questions, which may not listen to a made-up mouse.
+    func find(_ element: AXUIElement, _ depth: Int = 0) -> AXUIElement? {
+      if text(element, "AXRole") == "AXButton", text(element, "AXTitle") == command["name"] as? String { return element }
+      return depth > 12 ? nil : children(element).lazy.compactMap { find($0, depth + 1) }.first
+    }
+    guard let top = window(), let button = find(top) else { return ["problem": "no such button"] }
+    return ["pushed": Int(AXUIElementPerformAction(button, "AXPress" as CFString).rawValue)]
   case "drag":
     return drag(command["name"] as! String, pid_t(command["finder"] as! Int), CGPoint(x: command["x"] as! Double, y: command["y"] as! Double))
   case "scroll":
