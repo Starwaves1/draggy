@@ -75,10 +75,11 @@ async function find(name, nth, kind) {
     const { controls = [], texts = [] } = await ask({ do: "look" });
     const wanted = squash(name);
     const all = controls.filter((one) => kind !== "field" || one.field);
-    const hits = [(text) => text === wanted, (text) => text.startsWith(wanted), (text) => text.includes(wanted)]
-      .map((test) => all.filter((one) => test(squash(one.name)))).find((found) => found.length) ?? (kind === "text" ? texts.filter(({ text }) => squash(text).includes(wanted)) : []);
+    const read = kind === "text" ? texts.filter(({ text }) => squash(text).includes(wanted)) : [];
+    const hits = read.length ? read : ([(text) => text === wanted, (text) => text.startsWith(wanted), (text) => text.includes(wanted)]
+      .map((test) => all.filter((one) => test(squash(one.name)))).find((found) => found.length) ?? []);
     const hit = hits.at(nth ?? 0);
-    if (hits.length > 1 && nth === undefined && kind !== "text") problem = `${hits.length} things are called "${name}", say which: first, 2nd, last`;
+    if (hits.length > 1 && nth === undefined) problem = `${hits.length} things are called "${name}", say which: first, 2nd, last`;
     else if (!hit) problem = `nothing called "${name}" is on the screen`;
     else if (hit.disabled) problem = `"${name}" is switched off`;
     else return center(hit.box);

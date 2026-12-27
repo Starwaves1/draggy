@@ -97,6 +97,10 @@ async function call({ kind, name, args: given }) {
 const FAILURES = { 401: "provider-invalid-key", 402: "provider-no-credit", 403: "provider-invalid-key", 404: "provider-model-not-found", 429: "provider-rate-limited" };
 
 async function gateway(request, response) {
+  if (request.url.endsWith("/tokenize")) {
+    const { content } = await readBody(request);
+    return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ tokens: Array(Math.ceil(content.length / 4)).fill(0) }));
+  }
   if (!request.url.endsWith("/chat")) {
     await call({ kind: "gateway", name: request.url });
     return response.writeHead(404).end();

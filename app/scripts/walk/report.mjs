@@ -27,7 +27,7 @@ export function writeReport({ flow, steps, unknown, asked, left, logged, where, 
   }
   lines.push("", "First change is the time from the click or key to the first frame in which something on the screen had changed. Waited counts from the last click or key.", "", "## What the model was asked", "");
   for (const [index, one] of asked.entries()) {
-    lines.push(`${index + 1}. ${plural(one.messages, "message")}, ${plural(one.tools, "tool")}. Answered with ${one.reply}${one.planned ? "" : " (**not planned in the flow**)"}${one.stopped ? ", stopped by the person" : ""}.${one.problem ? ` **${one.problem}.**` : ""}`);
+    lines.push(`${index + 1}. ${plural(one.messages, "message")}, ${plural(one.tools, "tool")}. Answered with ${one.reply}${one.planned ? "" : " (**not planned in the flow**)"}${one.stopped ? ", ended early by Stop or by the app" : ""}.${one.problem ? ` **${one.problem}.**` : ""}`);
   }
   if (asked.length === 0) lines.push("Nothing.");
   if (left) lines.push("", `**${plural(left, "planned reply").replace("replys", "replies")} never asked for.**`);
