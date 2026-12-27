@@ -46,11 +46,13 @@ const streams = new Set();
 let chosen = null;
 
 const model = createModel(flow.replies);
+const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 8 8"><rect width="8" height="8" fill="#7a9cc6"/><circle cx="6" cy="2" r="1" fill="#ffe08a"/><path d="M0 8V6l2-2 2 2 1-1 3 3z" fill="#3c6e47"/></svg>`;
 const desktop = createDesktop(
   {
     start: flow.start,
     model: MODEL_ID,
     prices: readJson("../shared/pricing/prices.json"),
+    picture: `data:image/svg+xml;base64,${Buffer.from(PICTURE).toString("base64")}`,
     emit: (channel, payload) => streams.forEach((stream) => stream.write(`data: ${JSON.stringify({ channel, payload })}\n\n`)),
     chooseFile: () => {
       const file = chosen;
@@ -113,7 +115,6 @@ async function gateway(request, response) {
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".woff2": "font/woff2", ".json": "application/json", ".png": "image/png" };
 const ISOLATED = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "credentialless" };
-const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#7a9cc6"/><circle cx="6" cy="2" r="1" fill="#ffe08a"/><path d="M0 8V6l2-2 2 2 1-1 3 3z" fill="#3c6e47"/></svg>`;
 
 /** The page around the app: a frame of the flow's size, drawn smaller when the browser's window is. */
 const stage = ({ width, height }) => `<!doctype html><title>Walk</title><body style="margin:0;overflow:hidden"><iframe allow="clipboard-write" style="border:0;display:block;transform-origin:0 0;width:${width}px;height:${height}px"></iframe><script>
