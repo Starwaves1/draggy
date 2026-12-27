@@ -62,10 +62,13 @@ import {
   closePane,
   createDefaultDockLayout,
   filePane,
+  isDockOpen,
   migrateFilePane,
   openFilePane,
   openPane,
+  setDockHidden,
   type DockLayout,
+  type PaneId,
 } from "./dockLayout";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
 import {
@@ -97,8 +100,8 @@ import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
-import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, Workspace } from "../types";
-import { nextView, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
+import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
+import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend } from "../chat/agentPolicy";
@@ -112,7 +115,15 @@ import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
+import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
+
+/** The toast for each reason an archive was refused. */
+const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
+  newer: "importSessionNewer",
+  "too-large": "importSessionTooLarge",
+  invalid: "importSessionInvalid",
+};
 
 export type ViewMode = "chat" | "files" | "talk" | "settings";
 
@@ -131,6 +142,11 @@ interface AppShellProps {
   seedPrompt?: string;
   onSeedUsed?: () => void;
   openSettingsOn?: SettingsTab;
+}
+
+/** Puts the keyboard on the start page's first entry, once the page has been drawn. */
+function focusStartPage() {
+  setTimeout(() => document.querySelector<HTMLElement>("[data-start-page] button:enabled")?.focus(), 0);
 }
 
 /* Primary desktop window coordinator managing sessions, runtime bridges and dock layouts. */
@@ -980,10 +996,10 @@ export default function AppShell({
   // Every pick of a view counts, the one already shown included, so open rows follow it again.
   const [viewRevision, setViewRevision] = useState(0);
   const setTranscriptView = useCallback(
-    (view: TranscriptView) => {
-      if (!currentChatId) return;
-      setViewRevision((count) => count + 1);
-      store.updateSession(currentChatId, (session) => ((session.view ?? "normal") === view ? session : { ...session, view }));
+    (view: TranscriptView, id = currentChatId) => {
+      if (!id) return;
+      if (id === currentChatId) setViewRevision((count) => count + 1);
+      store.updateSession(id, (session) => ((session.view ?? "normal") === view ? session : { ...session, view }));
     },
     [currentChatId, store],
   );
@@ -996,13 +1012,7 @@ export default function AppShell({
       e.preventDefault();
       const next = nextView(transcriptView);
       setTranscriptView(next);
-      const label =
-        next === "normal"
-          ? t("transcriptNormal")
-          : next === "thinking"
-            ? t("transcriptThinking")
-            : t("transcriptVerbose");
-      setViewToast(`${t("viewMode")}: ${label}`);
+      setViewToast(`${t("viewMode")}: ${t(TRANSCRIPT_VIEW_LABEL[next])}`);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -1039,7 +1049,8 @@ export default function AppShell({
         width: rightPaneWidth,
       });
     if (canvasPath && !base.panes.includes(filePane(canvasPath))) {
-      base = openFilePane(base, canvasPath);
+      // A file open in another chat of the project adds its tab here, and a dock hidden here stays hidden.
+      base = { ...openFilePane(base, canvasPath), hidden: base.hidden };
     } else if (canvasPath && base.file !== canvasPath) {
       base = { ...base, file: canvasPath };
     }
@@ -1065,6 +1076,25 @@ export default function AppShell({
     },
     [currentChatId, currentDockLayout, store],
   );
+
+  const dockUsable = panesUsable && !codeHome;
+  const dockOpen = dockUsable && isDockOpen(currentDockLayout);
+  const hideDock = useCallback(() => {
+    updateDockLayout(setDockHidden(currentDockLayout, true));
+    // The open file would bring the dock up again in the project's next chat; its tab here keeps it.
+    closeCanvas();
+  }, [closeCanvas, currentDockLayout, updateDockLayout]);
+
+  const openStartPage = useCallback(() => {
+    updateDockLayout(openPane(currentDockLayout, "start"));
+    focusStartPage();
+  }, [currentDockLayout, updateDockLayout]);
+  const toggleDock = () => {
+    if (dockOpen) return hideDock();
+    if (!currentDockLayout.panes.length) return openStartPage();
+    updateDockLayout(setDockHidden(currentDockLayout, false));
+    if (currentDockLayout.active === "start") focusStartPage();
+  };
 
   // Opens the plan pane once when a plan first appears, so the user can close it afterwards.
   const prevPlan = useRef({ chat: currentChatId, has: hasPlan });
@@ -1165,18 +1195,21 @@ export default function AppShell({
     const handleShortcuts = (e: KeyboardEvent) => {
       if (!modHeld(e) || !e.shiftKey || e.altKey) return;
       const key = e.key.toLowerCase();
+      const togglePane = (pane: PaneId, open: () => void) => {
+        e.preventDefault();
+        // A held key repeats, and each repeat would flip the dock.
+        if (e.repeat) return;
+        if (dockOpen && currentDockLayout.active === pane) hideDock();
+        else open();
+      };
       if (key === "f") {
-        e.preventDefault();
-        handleOpenFiles();
+        togglePane("files", handleOpenFiles);
       } else if (key === "d") {
-        e.preventDefault();
-        handleOpenDiff();
+        togglePane("diff", handleOpenDiff);
       } else if (key === "b") {
-        e.preventDefault();
-        handleOpenBrowser();
+        togglePane("browser", handleOpenBrowser);
       } else if (key === "l" && mode === "code" && viewMode === "chat") {
-        e.preventDefault();
-        updateDockLayout(openPane(currentDockLayout, "plan"));
+        togglePane("plan", () => updateDockLayout(openPane(currentDockLayout, "plan")));
       } else if (key === "x") {
         e.preventDefault();
         handleSwitchMode(mode === "chat" ? "code" : "chat");
@@ -1188,7 +1221,7 @@ export default function AppShell({
     };
     window.addEventListener("keydown", handleShortcuts);
     return () => window.removeEventListener("keydown", handleShortcuts);
-  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, updateDockLayout, currentDockLayout]);
+  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, updateDockLayout, currentDockLayout, dockOpen, hideDock]);
 
   // Ctrl+Shift+T opens a new terminal; the backtick needs AltGr on AZERTY.
   useEffect(() => {
@@ -1348,7 +1381,7 @@ export default function AppShell({
             },
           ]
         : []),
-      ...(currentDockLayout.active
+      ...(isDockOpen(currentDockLayout)
         ? [
             {
               id: "pane-close",
@@ -1466,6 +1499,8 @@ export default function AppShell({
         onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
+        dockOpen={dockOpen}
+        onToggleDock={dockUsable ? toggleDock : undefined}
         diffStats={
           codePanes && gitStatus
             ? {
@@ -1476,17 +1511,12 @@ export default function AppShell({
             : null
         }
         onOpenDiff={codePanes ? () => handleOpenDiff() : undefined}
-        onOpenFiles={panesUsable ? handleOpenFiles : undefined}
-        onOpenBrowser={panesUsable ? handleOpenBrowser : undefined}
-        onOpenTerminal={panesUsable && active.rootPath ? () => void openShell() : undefined}
         onOpenPlan={codePanes ? () => updateDockLayout(openPane(currentDockLayout, "plan")) : undefined}
         planProgress={
           codePanes && currentChatId && runs.running.includes(currentChatId) && currentSession?.plan?.length
             ? planProgress(currentSession.plan, t)
             : null
         }
-        viewMode={transcriptView}
-        onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <KeyringNotice t={t} />
@@ -1613,6 +1643,7 @@ export default function AppShell({
           onRenameChat={(id, newTitle) => {
             store.updateSession(id, (s) => ({ ...s, title: newTitle }));
           }}
+          onChangeChatView={(id, view) => setTranscriptView(view, id)}
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
@@ -1667,6 +1698,20 @@ export default function AppShell({
             const pending = format === "session" ? sessionJson : session.unloaded ? transcript(format) : undefined;
             const copied = pending ? copyPendingText(pending) : format === "session" ? Promise.resolve(false) : copyText(transcriptText(session, format, choices));
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
+          }}
+          onImportSession={() => {
+            window.draggy
+              ?.importSession({ workspaceId: active.id })
+              ?.then((result) => {
+                if (result.imported && result.chat) {
+                  store.addSession(settleSession(result.chat));
+                  selectChat(result.chat.id);
+                } else if (result.reason) setViewToast(t(IMPORT_REFUSAL[result.reason]));
+              })
+              .catch((error: unknown) => {
+                logSwallow("chat", error, "the session archive was not imported");
+                store.setStorageWarning(backendError(error));
+              });
           }}
           onViewTalk={() => {
             setSelectedChatId(generateId());
@@ -1753,6 +1798,15 @@ export default function AppShell({
             <Dock
               layout={currentDockLayout}
               onLayoutChange={updateDockLayout}
+              onNewPane={openStartPage}
+              start={{
+                onOpenFiles: () => void handleOpenFiles(),
+                onOpenDiff: codePanes ? () => handleOpenDiff() : undefined,
+                onOpenBrowser: handleOpenBrowser,
+                onOpenTerminal: active.rootPath ? () => void openShell() : undefined,
+                onOpenPlan: codePanes ? () => updateDockLayout(openPane(currentDockLayout, "plan")) : undefined,
+                hasPlan,
+              }}
               canvasPath={canvasPath}
               hasPlan={hasPlan}
               planItems={currentSession?.plan}
