@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.ref_name, 'sign-in-check-mac') && '["macos-15-intel", "macos-15"]' || '["ubuntu-24.04", "windows-latest"]') }}
+        os: ${{ fromJSON(startsWith(github.ref_name, 'sign-in-check-mac') && '["macos-15-intel", "macos-15"]' || startsWith(github.ref_name, 'sign-in-check-linux') && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
