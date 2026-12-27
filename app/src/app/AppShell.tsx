@@ -12,6 +12,7 @@ import SettingsPage from "../settings/SettingsPage";
 import { registerOverlay, topModal, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
+import { OLD_PLACES, wordsFor } from "../settings/searchWords";
 import { ConfirmDialog } from "../settings/Controls";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
 import { planProgress, type PlanItem } from "../plan/plan";
@@ -279,10 +280,12 @@ export default function AppShell({
 
   const updateOffer = useUpdateOffer();
 
-  const openSettings = useCallback((tab: SettingsTab) => {
-    setSettingsRequest((current) => ({ tab, id: current.id + 1 }));
+  const openSettings = useCallback((tab: SettingsTab, setting?: string) => {
+    setSettingsRequest((current) => ({ tab, setting, id: current.id + 1 }));
     setViewMode("settings");
   }, []);
+
+  const openUpdates = useCallback(() => openSettings("general", "settingsUpdates"), [openSettings]);
 
   const closeSettings = useCallback(() => {
     setViewMode("chat");
@@ -1277,7 +1280,7 @@ export default function AppShell({
     });
   }, [wantsShell, currentChatId, restoreShell, shellInFront, forgetOpen]);
 
-  // The context wheel's usage link opens the Statistics page in Settings.
+  // The context wheel's usage link opens the Usage and costs page in Settings.
   const handleOpenUsage = useCallback(() => openSettings("usage"), [openSettings]);
 
   // A link clicked anywhere in the app loads in the Browser pane; main asks for the pane to show.
@@ -1513,6 +1516,7 @@ export default function AppShell({
           label: `${t("settings")}: ${t(page.label)}`,
           category: t("paletteSectionSettings"),
           icon: page.icon,
+          words: wordsFor(OLD_PLACES, page.label, settings.language).join(" "),
           onSelect: () => {
             setPaletteOpen(false);
             openSettings(page.id);
@@ -1520,6 +1524,16 @@ export default function AppShell({
         });
       }
     }
+    items.push({
+      id: "settings-updates",
+      label: `${t("settings")}: ${t("settingsUpdates")}`,
+      category: t("paletteSectionSettings"),
+      icon: "arrow-clockwise",
+      onSelect: () => {
+        setPaletteOpen(false);
+        openUpdates();
+      },
+    });
 
     for (const s of store.sessions) {
       items.push({
@@ -1563,6 +1577,7 @@ export default function AppShell({
     return items;
   }, [
     mode,
+    settings.language,
     codeHome,
     t,
     handleNewProject,
@@ -1578,6 +1593,7 @@ export default function AppShell({
     updateDockLayout,
     currentDockLayout,
     openSettings,
+    openUpdates,
     store.sessions,
     openChat,
     projects,
@@ -1594,7 +1610,7 @@ export default function AppShell({
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
         t={t}
-        onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
+        onOpenUpdate={updateOffer ? openUpdates : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
         dockOpen={dockOpen}

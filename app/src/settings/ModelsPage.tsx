@@ -119,7 +119,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   ];
 
   return (
-    <Page title={t("models")}>
+    <Page title={t("models")} description={t("modelsHint")}>
       <Group title={t("installed")}>
         {manager.installed.length === 0 && imageModels.length === 0 ? (
           <Row label={t("noModelsFound")} />
@@ -193,22 +193,6 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         <AuxModelRow value={settings.auxModel ?? ""} installed={manager.installed} chatModel={chatModel} onChange={(auxModel) => onUpdate({ auxModel })} t={t} />
       </Group>
 
-      <Group title={t("library")}>
-        <Row label={t("embeddingModel")} description={t("embeddingModelHint")}>
-          <Select
-            label={t("embeddingModel")}
-            value={settings.embedModel}
-            options={[
-              { id: "", label: t("automatic") },
-              ...manager.installed
-                .filter((entry) => isEmbeddingModel(entry.capabilities))
-                .map((entry) => ({ id: entry.name, label: displayNames.get(entry.name) || displayModelName(entry.name), model: entry.name })),
-            ]}
-            onChange={(embedModel) => onUpdate({ embedModel })}
-          />
-        </Row>
-      </Group>
-
       <Group title={t("capabilityImageGeneration")}>
         <Row label={t("imageModel")}>
           {imageModels.length === 0 && cloudImage.length === 0 ? (
@@ -252,7 +236,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         </Row>
         <Block>
           <div data-setting={t("compactLimitSetting")}>
-            <p className="mb-3 text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
+            <p className="text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
+            <p className="mb-3 mt-0.5 max-w-[80ch] text-[0.8125rem] leading-5 text-text-secondary">{t("compactLimitHint")}</p>
             <CompactLimitField
               key={String(settings.compactLimit)}
               limit={settings.compactLimit ?? null}
