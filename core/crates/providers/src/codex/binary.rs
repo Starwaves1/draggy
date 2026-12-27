@@ -538,6 +538,7 @@ mod tests {
             "{}/codex-app-server-x86_64-pc-windows-msvc.exe",
             install_dir(APP)
         );
+        fs.make_dir(&install_dir(APP));
         fs.write_file(&server, b"for windows");
         assert_eq!(installed_binary(APP, "linux", &fs), None);
         assert_eq!(installed_binary(APP, "darwin", &fs), None);
