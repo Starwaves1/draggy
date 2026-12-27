@@ -1,0 +1,18 @@
+# Use one of the built-in skills
+// row 71
+model: say "Sure. Here is a first version."
+
+- type "/" into "Ask anything"
+- wait 1 seconds
+- look
+- type "email"
+- wait 1 seconds
+- look
+- press Enter
+- wait 1 seconds
+- look
+- type "Tell my landlord that the heating is broken."
+- look
+- press Enter
+- wait for the answer
+- look

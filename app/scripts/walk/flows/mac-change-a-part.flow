@@ -1,0 +1,17 @@
+# Select a part of a written text and have only that changed
+// row 51
+model: call create_file {"filename":"letter.md","content":"# Dear neighbour\n\nWe are having a party on Saturday. It may get loud until ten."}
+model: say "I wrote the letter: letter.md."
+
+- type "Write a short letter to my neighbour about Saturday" into "Ask anything"
+- press Enter
+- wait for the answer
+- click "Views"
+- click "Files"
+- wait 2 seconds
+- click last "letter.md"
+- wait 1 seconds
+- type " " into "letter.md"
+- press Mod+a
+- wait 2 seconds
+- look
