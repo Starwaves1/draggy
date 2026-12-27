@@ -60,7 +60,7 @@ export function readFlow(source) {
       if (line.startsWith("# ")) flow.title = line.slice(2);
       else if (setting?.[1].toLowerCase() === "model") flow.replies.push(readReply(setting[2]));
       else if (setting?.[1].toLowerCase() === "start") {
-        if (!["ready", "fresh", "bare"].includes(setting[2])) throw new Error("start is ready, fresh or bare");
+        if (!["ready", "cloud", "fresh", "bare"].includes(setting[2])) throw new Error("start is ready, cloud, fresh or bare");
         flow.start = setting[2];
       } else if (setting) {
         const [, width, height] = setting[2].match(/^(\d+)x(\d+)$/) ?? [];

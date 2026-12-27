@@ -29,6 +29,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const helper = path.join(tmpdir(), "draggy-walk-hands");
 if (!existsSync(helper)) execFileSync("swiftc", ["-O", path.join(here, "walk/mac/hands.swift"), "-o", helper], { stdio: "inherit" });
 
+if (flow.start === "bare" || flow.start === "cloud") throw new Error(`"start: ${flow.start}" works only in the browser walk`);
 const { model, close } = await serveModel(flow.replies);
 const home = mkdtempSync(path.join(tmpdir(), "draggy-walk-"));
 let app, hands, replies;
