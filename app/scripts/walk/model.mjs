@@ -82,7 +82,7 @@ export async function serveModel(replies, port = 1234) {
   const server = createServer(async (request, response) => {
     const json = (status, body) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (request.url === "/walk/asked") return json(200, model.asked);
-    if (request.method === "GET" && request.url.endsWith("/models")) return json(200, { object: "list", data: [{ id: MODEL_ID, object: "model" }] });
+    if (request.method === "GET" && request.url.endsWith("/models")) return json(200, { object: "list", data: [{ id: MODEL_ID, object: "model", type: "vlm", state: "loaded", max_context_length: 128_000, loaded_context_length: 128_000, capabilities: ["tool_use"] }] });
     if (!request.url.endsWith("/chat/completions")) return json(404, { error: { message: "not here" } });
     const reply = model.next(await readBody(request));
     if (reply.fail) return json(reply.fail, { error: { message: "The stand-in was told to fail." } });

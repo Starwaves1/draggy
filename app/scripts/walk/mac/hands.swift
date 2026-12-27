@@ -48,6 +48,10 @@ func look() -> [String: Any] {
       let own = [text(element, "AXTitle"), text(element, "AXDescription"), text(element, "AXPlaceholderValue")].first { !$0.isEmpty }
       let kind = text(element, "AXRoleDescription")
       var control: [String: Any] = ["role": kind.isEmpty ? role : kind, "name": own ?? words(element), "box": place, "field": role == "AXTextField" || role == "AXTextArea"]
+      // WebKit shows the hint of an empty field as text inside it.
+      let empty = control["field"] as? Bool == true && text(element, "AXValue").isEmpty
+      let given = text(element, "AXPlaceholderValue"), hint = given.isEmpty && empty ? words(element) : given
+      if !hint.isEmpty, hint != own { control["hint"] = hint }
       if get(element, "AXEnabled") as? Bool == false { control["disabled"] = true }
       if ["AXTextField", "AXTextArea", "AXPopUpButton", "AXComboBox"].contains(role), case let value = text(element, "AXValue"), !value.isEmpty { control["value"] = value }
       if (role == "AXCheckBox" || role == "AXRadioButton" || role == "AXSwitch"), (get(element, "AXValue") as? NSNumber)?.intValue == 1 { control["checked"] = true }
