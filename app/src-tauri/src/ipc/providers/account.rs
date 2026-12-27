@@ -624,6 +624,13 @@ impl Setup {
             .map_err(|_| "The account folder is not valid.".to_owned())?;
         fs::create_dir_all(&account.home)
             .map_err(|_| "The account folder could not be made.".to_owned())?;
+        #[cfg(unix)]
+        if cfg!(target_os = "macos")
+            && let Some((_, user)) = parent.iter().find(|(name, _)| name == "HOME")
+        {
+            link_keychains(&account.home, user)
+                .map_err(|_| "The account folder could not be made.".to_owned())?;
+        }
         let cwd = make_work_folder(id, &account.home)
             .map_err(|_| "The work folder could not be made.".to_owned())?;
         Ok(Self {
@@ -643,6 +650,20 @@ fn make_work_folder(id: &str, _home: &str) -> std::io::Result<String> {
     );
     fs::create_dir_all(&folder)?;
     Ok(folder)
+}
+
+/// Claude Code keeps its login in the Mac's keychain, which macOS looks for in the home folder. In the account's own
+/// home it finds none, asks the user to reset their keychains, and the login is lost. The entry has the account
+/// folder's own name, apart from a Claude Code the user has beside Draggy.
+#[cfg(unix)]
+fn link_keychains(home: &str, user: &str) -> std::io::Result<()> {
+    let library = std::path::Path::new(home).join("Library");
+    fs::create_dir_all(&library)?;
+    let keychains = std::path::Path::new(user).join("Library/Keychains");
+    match std::os::unix::fs::symlink(keychains, library.join("Keychains")) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// The folder is in /tmp, which every user of the computer can write to, so it must be this user's own and closed to
@@ -927,6 +948,23 @@ mod tests {
             .filter_map(|item| item["id"].as_str())
             .collect();
         assert_eq!(ids, ["claude", "chatgpt", "openai"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_account_uses_the_users_keychains_and_signing_out_leaves_them() {
+        let folder = tempfile::tempdir().expect("folder");
+        let at = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+        fs::create_dir_all(at("user/Library/Keychains")).expect("keychains");
+        fs::write(at("user/Library/Keychains/login"), "kept").expect("login");
+        fs::create_dir(at("account")).expect("account");
+        for _ in 0..2 {
+            link_keychains(&at("account"), &at("user")).expect("linked");
+        }
+        let seen = fs::read_to_string(at("account/Library/Keychains/login"));
+        assert_eq!(seen.expect("seen"), "kept");
+        fs::remove_dir_all(at("account")).expect("signed out");
+        assert!(fs::exists(at("user/Library/Keychains/login")).expect("still there"));
     }
 
     #[cfg(unix)]
