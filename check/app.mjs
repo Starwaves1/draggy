@@ -6,6 +6,9 @@ export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const sh = (line) => { const run = spawnSync("bash", ["-c", line], { encoding: "utf8", maxBuffer: 1 << 28, timeout: 90_000 }); return `${run.stdout}${run.stderr}`.trim(); };
 const squash = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
+/** When an app did not answer, for the report: it may have been the app and not the Mac. */
+export const silences = [];
+
 export class App {
   constructor(name, bundle, helper) {
     Object.assign(this, { name, bundle, helper });
@@ -31,12 +34,17 @@ export class App {
     this.hands = spawn(this.helper, [String(this.pid())], { stdio: ["pipe", "pipe", "inherit"] });
     this.replies = createInterface({ input: this.hands.stdout })[Symbol.asyncIterator]();
   }
-  async ask(command) {
+  /** A window that is busy gives no answer for a while. Looking is tried again; a click or key has been sent by then. */
+  async ask(command, tries = 3) {
     this.hands.stdin.write(`${JSON.stringify(command)}\n`);
-    const { value, done } = await Promise.race([this.replies.next(), sleep(60_000).then(() => ({ done: true }))]);
+    const { value, done } = await Promise.race([this.replies.next(), sleep(30_000).then(() => ({ done: true }))]);
     if (done) {
-      if (this.pid()) await this.attach();
-      throw new Error("the helper gave no answer");
+      silences.push(`${new Date().toISOString().slice(11, 19)} ${this.name}: no answer to "${command.do}" for 30 s`);
+      if (!this.pid()) throw new Error(`${this.name} is not running any more`);
+      await this.attach();
+      if (command.do !== "look") return {};
+      if (tries <= 1) throw new Error(`${this.name} gave no answer`);
+      return this.ask(command, tries - 1);
     }
     return JSON.parse(value);
   }

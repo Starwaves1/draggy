@@ -32,7 +32,7 @@ if (await dialog.waitFor(200, "Not Opened")) {
   if (await settings.waitFor(40, "Open Anyway")) {
     await keep("02-privacy-and-security", settings);
     // System Settings gives no more answers while the question is open.
-    settings.click("Open Anyway").catch(() => {}); await sleep(9000);
+    settings.click("Open Anyway").catch(() => {}); await dialog.waitFor(90, "Open Anyway");
     await keep("03-open-anyway", dialog);
     dialog.click("Open Anyway", { tries: 6 }).catch((error) => note(error.message)); await sleep(12_000);
     await keep("04-password", password);
