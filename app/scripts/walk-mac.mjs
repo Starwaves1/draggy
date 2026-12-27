@@ -94,8 +94,10 @@ const onScreen = async () => {
 };
 
 let acted = 0;
+let askedBefore = 0;
 const act = async (command) => {
   acted = Date.now();
+  askedBefore = model.asked.length;
   const moved = await ask(command);
   if (moved.problem) throw new Error(moved.problem);
   return { moved };
@@ -120,6 +122,7 @@ const take = {
     await sleep(500);
     await ask({ do: "press", key: "Enter" });
     await sleep(1000);
+    acted = Date.now();
     await ask({ do: "press", key: "Enter" });
     return result;
   },
@@ -136,13 +139,8 @@ const take = {
     return act({ do: "scroll", by: to === "up" ? 600 : -600 });
   },
   wait: ({ text, limit }) => until(limit, `"${text}" did not appear in ${limit / 1000} s`, ({ all }) => all.includes(squash(text))),
-  answer: ({ limit }) => {
-    let began = false;
-    return until(limit, `no answer, or it had not ended after ${limit / 1000} s`, ({ stop: answering }) => {
-      began ||= answering;
-      return began && !answering;
-    });
-  },
+  // A quick answer is over before anybody could see the Stop button, so the model says whether it answered.
+  answer: ({ limit }) => until(limit, `no answer, or it had not ended after ${limit / 1000} s`, ({ stop: answering }) => model.asked.length > askedBefore && model.asked.at(-1).told && !answering),
   pause: ({ ms }) => sleep(ms),
   see: async ({ text, not }) => {
     if ((await onScreen()).all.includes(squash(text)) === Boolean(not)) throw new Error(not ? `"${text}" is there` : `"${text}" is not there`);

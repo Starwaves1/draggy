@@ -52,7 +52,7 @@ export function createDesktop({ start, model, prices, emit, chooseFile }: Deskto
   }
 
   const modelsOf = (instance: ProviderInstance): ProviderModel[] => [{
-    id: model, ref: `@${instance.id}/${model}`, name: null, contextLength: 128_000, maxOutputTokens: 8192, capabilities: ["tools", "vision", "thinking"],
+    id: model, ref: `@${instance.id}/${model}`, name: null, contextLength: 128_000, maxOutputTokens: 8192, capabilities: instance.kind === "local" ? ["completion", "tools", "vision"] : ["tools", "vision", "thinking"],
     cloud: instance.kind !== "local", pinned: instance.pinnedModels.includes(model), noise: false, override: null,
   }];
 

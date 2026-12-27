@@ -25,7 +25,7 @@ export function writeReport({ flow, steps, unknown, asked, left, logged, where, 
   for (const step of steps) {
     lines.push(`| ${step.index} | ${cell(step.words)}${step.problem ? `<br>**${cell(step.problem)}**` : ""} | ${firstChange(step)} | ${step.after === undefined ? "" : `${(step.after / 1000).toFixed(1)} s`} | ${step.controls?.length ?? ""} | [${step.picture}](${step.picture}) |`);
   }
-  lines.push("", "First change is the time from the click or key to the first frame in which something on the screen had changed. Waited counts from the last click or key.", "", "## What the model was asked", "");
+  lines.push("", `First change is the time from the click or key to the first frame in which something on the screen had changed. Waited counts from the last click or key.${where.includes("Mac") ? " On the Mac both are rough: the screen is looked at every ± ms, and Waited includes the walk's own pictures and looking, up to a few seconds." : ""}`, "", "## What the model was asked", "");
   for (const [index, one] of asked.entries()) {
     lines.push(`${index + 1}. ${plural(one.messages, "message")}, ${plural(one.tools, "tool")}. Answered with ${one.reply}${one.planned ? "" : " (**not planned in the flow**)"}${one.stopped ? ", ended early by Stop or by the app" : ""}.${one.problem ? ` **${one.problem}.**` : ""}`);
   }
